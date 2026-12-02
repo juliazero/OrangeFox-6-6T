@@ -18,7 +18,7 @@ esac
 export PATCHVBMETAFLAG=false KEEPVERITY=true KEEPFORCEENCRYPT=true
 work=$(mktemp -d /tmp/op6xt-repack.XXXXXX) || fail "cannot create staging directory"
 trap 'rm -rf "$work"' EXIT
-hash() { result=$(sha256sum "$1") || return 1; printf '%s\n' "${result%% *}"; }
+op6xt_sha256() { result=$(sha256sum "$1") || return 1; printf '%s\n' "${result%% *}"; }
 list() { /system/bin/cpio -it < "$1"; }
 capture_current() (
     set -eu
@@ -28,7 +28,7 @@ capture_current() (
     [ -s "$base/static.flags" ] && [ -s "$base/static.prop.default" ] ||
         fail "missing pristine recovery configuration"
     expected=$(awk '$2=="./system/etc/twrp.flags" {print $1}' /ramdisk-files.sha256sum)
-    [ -n "$expected" ] && [ "$(hash "$base/static.flags")" = "$expected" ] ||
+    [ -n "$expected" ] && [ "$(op6xt_sha256 "$base/static.flags")" = "$expected" ] ||
         fail "pristine flags do not match build"
     awk '$2!="./system/etc/twrp.flags"' /ramdisk-files.sha256sum > "$work/checksums" ||
         fail "cannot read recovery checksums"
@@ -75,7 +75,7 @@ prepare() (
     case "$fmt" in gzip|lzma|lz4|lz4_legacy|xz) ;; *) fail "unsupported original ramdisk format: $fmt";; esac
     # Keep kernel, embedded DTB, header and other components byte-for-byte.
     for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
-        [ ! -e "$f" ] || hash "$f" > "$f.expected" || fail "cannot hash $f"
+        [ ! -e "$f" ] || op6xt_sha256 "$f" > "$f.expected" || fail "cannot hash $f"
     done
     "$tool" decompress ramdisk.cpio original.cpio || fail "cannot decompress original ramdisk"
     "$tool" decompress "$recovery" recovery.cpio || fail "cannot decompress recovery ramdisk"
@@ -151,13 +151,13 @@ prepare() (
     "$tool" unpack -n -h "$output" > unpack.log 2>&1 || fail "cannot unpack result"
     for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
         if [ -f "../$f.expected" ]; then
-            [ -f "$f" ] && [ "$(hash "$f")" = "$(cat "../$f.expected")" ] || fail "boot component changed: $f"
+            [ -f "$f" ] && [ "$(op6xt_sha256 "$f")" = "$(cat "../$f.expected")" ] || fail "boot component changed: $f"
         else
             [ ! -e "$f" ] || fail "unexpected new boot component: $f"
         fi
     done
-    actual=$(hash ramdisk.cpio) || fail "cannot hash packed ramdisk"
-    expected=$(hash ../ramdisk.cpio) || fail "cannot hash staged ramdisk"
+    actual=$(op6xt_sha256 ramdisk.cpio) || fail "cannot hash packed ramdisk"
+    expected=$(op6xt_sha256 ../ramdisk.cpio) || fail "cannot hash staged ramdisk"
     [ "$actual" = "$expected" ] || fail "packed ramdisk mismatch"
     echo "OP6xT: verified merged boot $output"
 )
@@ -203,10 +203,10 @@ install)
         echo "OP6xT: original boot backups saved to $backup"
     fi
     for slot in $slots; do
-        original_hash=$(hash "$work/original$slot.img") || fail "cannot hash original boot$slot"
-        live_hash=$(hash "/dev/block/by-name/boot$slot") || fail "cannot hash live boot$slot"
+        original_hash=$(op6xt_sha256 "$work/original$slot.img") || fail "cannot hash original boot$slot"
+        live_hash=$(op6xt_sha256 "/dev/block/by-name/boot$slot") || fail "cannot hash live boot$slot"
         [ "$original_hash" = "$live_hash" ] || fail "boot$slot changed since preflight"
-        hash "$work/prepared$slot.img" > "$work/prepared$slot.sha256" || fail "cannot hash staged boot"
+        op6xt_sha256 "$work/prepared$slot.img" > "$work/prepared$slot.sha256" || fail "cannot hash staged boot"
         printf '%s\n' "$original_hash" > "$work/original$slot.sha256"
     done
     written=""
@@ -216,13 +216,13 @@ install)
         if ! blockdev --setrw "$block" ||
            ! dd if="$work/prepared$slot.img" of="$block" bs=1048576 ||
            ! sync ||
-           ! actual=$(hash "$block") ||
+           ! actual=$(op6xt_sha256 "$block") ||
            [ "$actual" != "$(cat "$work/prepared$slot.sha256")" ]; then
             echo "OP6xT: boot write failed; restoring original images" >&2
             for restore in $written; do
                 path="/dev/block/by-name/boot$restore"
                 if ! dd if="$work/original$restore.img" of="$path" bs=1048576 ||
-                   ! sync || ! actual=$(hash "$path") ||
+                   ! sync || ! actual=$(op6xt_sha256 "$path") ||
                    [ "$actual" != "$(cat "$work/original$restore.sha256")" ]; then
                     trap - EXIT
                     fail "rollback failed for $restore; backups retained in $work"

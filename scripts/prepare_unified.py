@@ -561,7 +561,7 @@ static bool Op6xtRepackRecovery(const std::string& mode,
     if (backup_first) {
         DataManager::GetValue(TW_BACKUPS_FOLDER_VAR, backup);
         if (backup.empty() || !PartitionManager.Mount_By_Path(backup, false)) {
-            LOGERR("OP6xT: cannot mount backup destination\\\n");
+            LOGERR("OP6xT: cannot mount backup destination\\n");
             return false;
         }
         backup += "/OP6xT boot " + TWFunc::Get_Current_Date();
@@ -572,7 +572,7 @@ static bool Op6xtRepackRecovery(const std::string& mode,
             if (PartitionManager.Find_Partition_By_Path(mount) &&
                 PartitionManager.Is_Mounted_By_Path(mount) &&
                 !PartitionManager.UnMount_By_Path(mount, false)) {
-                LOGERR("OP6xT: cannot unmount %s\\\n", mount.c_str());
+                LOGERR("OP6xT: cannot unmount %s\\n", mount.c_str());
                 return false;
             }
         }
@@ -582,14 +582,17 @@ static bool Op6xtRepackRecovery(const std::string& mode,
         command += " " + Op6xtShellQuote(source);
     command += " " + Op6xtShellQuote(backup);
     DataManager::SetProgress(0);
-    gui_print("Preparing both boot slots with their original first-stage files...\\\n");
+    gui_print("Preparing both boot slots with their original first-stage files...\\n");
     std::string output;
-    if (TWFunc::Exec_Cmd(command, output, true) != 0) {
-        LOGERR("OP6xT: recovery installation failed\\\n");
+    const int status = TWFunc::Exec_Cmd(command, output, true);
+    if (!output.empty())
+        gui_print("%s", output.c_str());
+    if (status != 0) {
+        LOGERR("OP6xT: recovery installation failed\\n");
         return false;
     }
     DataManager::SetProgress(1);
-    gui_print("OrangeFox boot images verified and installed.\\\n");
+    gui_print("OrangeFox boot images verified and installed.\\n");
     gui_msg(Msg(msg::kWarning, "repack_overwrite_warning=If device was previously rooted, then root has been overwritten and will need to be reinstalled."));
     return true;
 }
