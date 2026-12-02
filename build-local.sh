@@ -7,6 +7,8 @@ tree="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${1:-$HOME/fox_12.1}"
 device="${2:-fajita}"
 case "$device" in fajita|enchilada) ;; *) echo "Invalid device: $device" >&2; exit 1;; esac
+kernel="${3:-4.19}"
+case "$kernel" in 4.9|4.19) ;; *) echo "Invalid kernel: $kernel" >&2; exit 1;; esac
 mkdir -p "$root"
 root="$(realpath "$root")"
 if [[ $(df -Pk "$root" | awk 'NR==2 {print $4}') -lt 60000000 && ! -d "$root/.repo" ]]; then
@@ -22,16 +24,18 @@ if [[ ! -f "$root/build/envsetup.sh" || ! -d "$root/vendor/recovery/.git" ]]; th
 fi
 dest="$root/device/oneplus/$device"
 mkdir -p "$dest"
+# Clear only generated product files when changing kernel variants.
+rm -f "$dest/ofox_enchilada.mk" "$dest/prebuilt/Image.gz-dtb"
 # Do not sync phone diagnostics or boot backups to the source checkout.
 (cd "$tree"; git ls-files -z -- Android.bp Android.mk AndroidProducts.mk BoardConfig.mk device.mk ofox_fajita.mk vendorsetup.sh system.prop bootctrl gpt-utils prebuilt recovery | tar --null -T - -cf -) | (cd "$dest"; tar -xf -)
-python3 "$tree/scripts/configure_device.py" "$dest" "$device"
+python3 "$tree/scripts/configure_device.py" "$dest" "$device" "$kernel"
 cd "$root"
 export FOX_BUILD_DEVICE="$device"
 source build/envsetup.sh
 source "device/oneplus/$device/vendorsetup.sh"
 lunch "ofox_${device}-eng"
-mka bootimage 2>&1 | tee "$tree/build-$device.log"
-output="$tree/build-output/$device"
+mka bootimage 2>&1 | tee "$tree/build-$device-$kernel.log"
+output="$tree/build-output/$device/$kernel"
 mkdir -p "$output"
 find "out/target/product/$device" -maxdepth 1 -type f \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' -o -name 'boot.img' \) -exec cp -v {} "$output/" \;
 test -s "$output/boot.img" || find "$output" -name 'OrangeFox*.img' | grep -q .

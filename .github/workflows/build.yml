@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         device: [fajita, enchilada]
+        kernel: ["4.9", "4.19"]
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -42,7 +43,7 @@ jobs:
         run: |
           bash -n build-local.sh
           python3 -m py_compile scripts/configure_device.py
-          echo 'c8a1756cced134b318087b3f66239e896bb9085949d905869287bc3d9ece3029  prebuilt/Image.gz-dtb' | sha256sum -c
+          sha256sum -c kernels.sha256
           git diff --check
       - name: Sync and compile
         env:
@@ -50,14 +51,16 @@ jobs:
           REPO_NO_INTERACTIVE: '1'
           USE_SSH: '0'
           DEVICE: ${{ matrix.device }}
-        run: bash build-local.sh "$HOME/fox_12.1" "$DEVICE"
+          KERNEL: ${{ matrix.kernel }}
+        run: bash build-local.sh "$HOME/fox_12.1" "$DEVICE" "$KERNEL"
       - name: Verify boot image
         env:
           DEVICE: ${{ matrix.device }}
+          KERNEL: ${{ matrix.kernel }}
         run: |
           python3 - <<'PY'
           import pathlib, struct, os
-          imgs = list((pathlib.Path('build-output') / os.environ['DEVICE']).glob('*.img'))
+          imgs = list((pathlib.Path('build-output') / os.environ['DEVICE'] / os.environ['KERNEL']).glob('*.img'))
           assert imgs
           for p in imgs:
               b = p.read_bytes()
@@ -69,14 +72,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: OrangeFox-${{ matrix.device }}-${{ github.sha }}
-          path: build-output/${{ matrix.device }}/
+          name: OrangeFox-${{ matrix.device }}-kernel-${{ matrix.kernel }}-${{ github.sha }}
+          path: build-output/${{ matrix.device }}/${{ matrix.kernel }}/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-log-${{ matrix.device }}
-          path: build-${{ matrix.device }}.log
+          name: build-log-${{ matrix.device }}-${{ matrix.kernel }}
+          path: build-${{ matrix.device }}-${{ matrix.kernel }}.log
           if-no-files-found: ignore
           retention-days: 7
