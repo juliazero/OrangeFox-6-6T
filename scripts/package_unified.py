@@ -135,7 +135,9 @@ def package(source, kernels, output):
                     data = text.encode()
                 elif name == "recovery.img":
                     data = images["4.9"]
-                z.writestr(info, data)
+                if name != "op6xt-repack.sh":
+                    z.writestr(info, data)
+            z.writestr("op6xt-repack.sh", pathlib.Path(__file__).with_name("unified-repack.sh").read_bytes())
         for version, image in images.items():
             (output/f"OrangeFox-OP6xT-{version}.img").write_bytes(image)
     with zipfile.ZipFile(archive) as z:

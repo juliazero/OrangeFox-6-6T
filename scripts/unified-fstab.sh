@@ -13,6 +13,7 @@ flags=/etc/twrp.flags
 work=/tmp/op6xt-fstab
 mkdir -p "$work/vendor"
 if [ ! -f "$work/static.flags" ]; then cp "$flags" "$work/static.flags"; fi
+if [ ! -f "$work/static.prop.default" ]; then cp /prop.default "$work/static.prop.default"; fi
 mounted=0
 cleanup() { if [ "$mounted" = 1 ]; then umount "$work/vendor" || true; fi; }
 trap cleanup EXIT

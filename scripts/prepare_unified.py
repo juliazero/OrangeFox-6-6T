@@ -537,6 +537,76 @@ replace("partitionmanager.cpp", """\tstd::pair<string, string> res;
 \t}
 \tstring command = "/system/bin/sha256sum -b " + twrpPart->Primary_Block_Device;
 \tif (twrpPart->Is_SlotSelect()) {""")
+# Route the built-in Flash Current OrangeFox action and other recovery
+# ramdisk replacement actions through the same safe installer as the ZIP.
+replace("twrpRepacker.cpp", "bool twrpRepacker::Repack_Image_And_Flash(const std::string& Target_Image, const struct Repack_Options_struct& Repack_Options) {",
+        """static std::string Op6xtShellQuote(const std::string& value) {
+    std::string result = "'";
+    for (char c : value) {
+        if (c == '\\'')
+            result += "'\\\\''";
+        else
+            result += c;
+    }
+    return result + "'";
+}
+
+static bool Op6xtRepackRecovery(const std::string& mode,
+                               const std::string& source, bool backup_first) {
+    const std::string helper = "/system/bin/op6xt-repack.sh";
+    const std::string tool = TWFunc::Get_MagiskBoot();
+    if (!TWFunc::Path_Exists(helper) || !TWFunc::Path_Exists(tool))
+        return false;
+    std::string backup;
+    if (backup_first) {
+        DataManager::GetValue(TW_BACKUPS_FOLDER_VAR, backup);
+        if (backup.empty() || !PartitionManager.Mount_By_Path(backup, false)) {
+            LOGERR("OP6xT: cannot mount backup destination\\\n");
+            return false;
+        }
+        backup += "/OP6xT boot " + TWFunc::Get_Current_Date();
+    }
+    if (mode == "current") {
+        // Never capture files from the installed ROM or lazily detach mounts.
+        for (const std::string mount : {"/vendor", "/odm", "/product", "/system_ext"}) {
+            if (PartitionManager.Find_Partition_By_Path(mount) &&
+                PartitionManager.Is_Mounted_By_Path(mount) &&
+                !PartitionManager.UnMount_By_Path(mount, false)) {
+                LOGERR("OP6xT: cannot unmount %s\\\n", mount.c_str());
+                return false;
+            }
+        }
+    }
+    std::string command = "/system/bin/sh " + Op6xtShellQuote(helper) + " " + mode + " " + Op6xtShellQuote(tool);
+    if (mode != "current")
+        command += " " + Op6xtShellQuote(source);
+    command += " " + Op6xtShellQuote(backup);
+    DataManager::SetProgress(0);
+    gui_print("Preparing both boot slots with their original first-stage files...\\\n");
+    std::string output;
+    if (TWFunc::Exec_Cmd(command, output, true) != 0) {
+        LOGERR("OP6xT: recovery installation failed\\\n");
+        return false;
+    }
+    DataManager::SetProgress(1);
+    gui_print("OrangeFox boot images verified and installed.\\\n");
+    gui_msg(Msg(msg::kWarning, "repack_overwrite_warning=If device was previously rooted, then root has been overwritten and will need to be reinstalled."));
+    return true;
+}
+
+bool twrpRepacker::Repack_Image_And_Flash(const std::string& Target_Image, const struct Repack_Options_struct& Repack_Options) {
+    if (!TWFunc::Fox_Property_Get("orangefox.op6xt.device").empty() &&
+        Repack_Options.Type != REPLACE_KERNEL) {
+        if (Repack_Options.Type == REPLACE_RAMDISK_UNPACKED)
+            return Op6xtRepackRecovery("install", Target_Image, Repack_Options.Backup_First);
+        if (Repack_Options.Type == REPLACE_RAMDISK)
+            return Op6xtRepackRecovery("image", Target_Image, Repack_Options.Backup_First);
+        return false;
+    }""")
+replace("twrpRepacker.cpp", "bool twrpRepacker::Flash_Current_Twrp() {",
+        """bool twrpRepacker::Flash_Current_Twrp() {
+    if (!TWFunc::Fox_Property_Get("orangefox.op6xt.device").empty())
+        return Op6xtRepackRecovery("current", "", DataManager::GetIntValue("tw_repack_backup_first") != 0);""")
 from prepare_retrofit import apply as apply_retrofit
 apply_retrofit(root.parent.parent)
 print("Unified recovery source patches applied.")

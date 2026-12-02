@@ -53,7 +53,7 @@ if device == "enchilada":
 
 if unified:
     scripts = pathlib.Path(__file__).parent
-    for source_name, target_name in [("unified-runatboot.sh", "runatboot.sh"), ("unified-fstab.sh", "op6xt-fstab.sh")]:
+    for source_name, target_name in [("unified-runatboot.sh", "runatboot.sh"), ("unified-fstab.sh", "op6xt-fstab.sh"), ("unified-repack.sh", "op6xt-repack.sh")]:
         target = root / "recovery/root/system/bin" / target_name
         shutil.copyfile(scripts / source_name, target)
         target.chmod(0o755)
