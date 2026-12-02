@@ -454,6 +454,26 @@ if new not in text:
         raise SystemExit("Unexpected update_engine partition validation")
     text = text.replace(old, new, 1)
 ue.write_text(text, newline="\n")
+# Slotselect resolves Primary_Block_Device to a physical node (e.g. sde39).
+# Hash the stable GPT aliases instead of appending _a/_b to that resolved node.
+replace("partitionmanager.cpp", """\tstd::pair<string, string> res;
+\tstring command = "/system/bin/sha256sum -b " + twrpPart->Primary_Block_Device;
+\tif (!twrpPart)
+\t\treturn res;
+
+\tif (twrpPart->Is_SlotSelect()) {""",
+        """\tstd::pair<string, string> res;
+\tif (!twrpPart)
+\t\treturn res;
+\tif (twrpPart->Is_SlotSelect() && twrpPart->Get_Mount_Point() == "/boot") {
+\t\tconst string base = "/dev/block/by-name/boot";
+\t\tif (TWFunc::Exec_Cmd("/system/bin/sha256sum -b " + base + "_a", res.first) != 0 ||
+\t\t    TWFunc::Exec_Cmd("/system/bin/sha256sum -b " + base + "_b", res.second) != 0)
+\t\t\treturn {};
+\t\treturn res;
+\t}
+\tstring command = "/system/bin/sha256sum -b " + twrpPart->Primary_Block_Device;
+\tif (twrpPart->Is_SlotSelect()) {""")
 from prepare_retrofit import apply as apply_retrofit
 apply_retrofit(root.parent.parent)
 print("Unified recovery source patches applied.")
