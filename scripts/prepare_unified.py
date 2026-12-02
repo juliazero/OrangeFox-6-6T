@@ -381,4 +381,76 @@ replace("partition.cpp", 'if (Mount_Read_Only)\n\t\tflags |= MS_RDONLY;\n\telse\
 # undefined /persist filesystem mount (raw persist_image backup stays intact).
 replace("data.cpp", 'if (PartitionManager.Mount_By_Path("/persist", false))',
         'if (PartitionManager.Find_Partition_By_Path("/persist") != nullptr &&\n      PartitionManager.Mount_By_Path("/persist", false))')
+# Reject normal dynamic OTAs on static layouts and check target capacities
+# before the first payload operation. Real retrofit conversion OTAs containing
+# split super images (without logical groups) retain their normal path.
+ue = root.parent.parent / "system/update_engine/payload_consumer/delta_performer.cc"
+text = ue.read_text()
+old = "#include <linux/fs.h>\n"
+new = old + """#ifdef __ANDROID__
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <android-base/properties.h>
+#endif
+"""
+if new not in text:
+    if text.count(old) != 1:
+        raise SystemExit("Unexpected update_engine includes")
+    text = text.replace(old, new, 1)
+old = "bool DeltaPerformer::ParseManifestPartitions(ErrorCode* error) {\n"
+new = old + """#ifdef __ANDROID__
+  const bool op6xt_recovery =
+      !android::base::GetProperty("orangefox.op6xt.device", "").empty();
+  if (op6xt_recovery &&
+      !manifest_.dynamic_partition_metadata().groups().empty() &&
+      !boot_control_->GetDynamicPartitionControl()
+           ->GetDynamicPartitionsFeatureFlag().IsEnabled()) {
+    LOG(ERROR) << "OP6xT: this OTA requires initialized dynamic partitions; "
+               << "refusing to write logical images to raw GPT partitions";
+    *error = ErrorCode::kInstallDeviceOpenError;
+    return false;
+  }
+#endif
+"""
+if new not in text:
+    if text.count(old) != 1:
+        raise SystemExit("Unexpected update_engine manifest parser")
+    text = text.replace(old, new, 1)
+old = "  LogPartitionInfo(partitions_);\n  return true;\n}"
+new = """#ifdef __ANDROID__
+  if (op6xt_recovery) {
+    for (const auto& part : install_plan_->partitions) {
+      // Snapshot writers have no direct block path; update_engine validates
+      // their allocation separately.
+      if (part.target_path.empty() || !part.target_size)
+        continue;
+      const int fd = open(part.target_path.c_str(), O_RDONLY | O_CLOEXEC);
+      uint64_t capacity = 0;
+      struct stat st {};
+      const bool valid = fd >= 0 && fstat(fd, &st) == 0 &&
+          S_ISBLK(st.st_mode) && ioctl(fd, BLKGETSIZE64, &capacity) == 0;
+      if (fd >= 0)
+        close(fd);
+      if (!valid) {
+        LOG(ERROR) << "OP6xT: cannot determine capacity of " << part.target_path;
+        *error = ErrorCode::kInstallDeviceOpenError;
+        return false;
+      }
+      if (capacity < part.target_size) {
+        LOG(ERROR) << "OP6xT: " << part.name << " requires " << part.target_size
+                   << " bytes; available " << capacity;
+        *error = ErrorCode::kNotEnoughSpace;
+        return false;
+      }
+    }
+  }
+#endif
+""" + old
+if new not in text:
+    if text.count(old) != 1:
+        raise SystemExit("Unexpected update_engine partition validation")
+    text = text.replace(old, new, 1)
+ue.write_text(text, newline="\n")
 print("Unified recovery source patches applied.")
