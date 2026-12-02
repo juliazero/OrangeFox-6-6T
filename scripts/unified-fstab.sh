@@ -72,10 +72,22 @@ if [ "$dynamic" = 1 ]; then
     [ -b "$block" ] || continue
     fs=$(blkid -s TYPE -o value "$block" 2>/dev/null || true)
     case "$fs" in erofs|ext4) ;; *) fs=ext4;; esac
-    printf '/%s %s %s flags=logical;slotselect;display="%s"\n' "$part" "$fs" "$part" "$part" >> "$work/flags"
+    ro=""
+    [ "$fs" != erofs ] || ro=";fsflags=ro;canbewiped=0"
+    printf '/%s %s %s flags=logical;slotselect;display="%s"%s\n' "$part" "$fs" "$part" "$part" "$ro" >> "$work/flags"
   done
   cp "$work/flags" "$flags"
 else
-  cp "$work/static.flags" "$flags"
+  cp "$work/static.flags" "$work/flags"
+  for part in system vendor; do
+    block="/dev/block/by-name/$part$slot"
+    [ -b "$block" ] || continue
+    fs=$(blkid -s TYPE -o value "$block" 2>/dev/null || true)
+    if [ "$fs" = erofs ]; then
+      awk -v part="/$part" '$1==part {$2="erofs"; gsub(/;wipeingui/,""); $0=$0 ";fsflags=ro;canbewiped=0"} {print}' "$work/flags" > "$work/flags.next"
+      mv "$work/flags.next" "$work/flags"
+    fi
+  done
+  cp "$work/flags" "$flags"
 fi
 cp "$work/recovery.fstab" /tmp/op6xt-recovery.fstab

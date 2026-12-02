@@ -55,13 +55,36 @@ replace("partitionmanager.cpp", """std::string TWPartitionManager::Get_Super_Par
     const int slot_number = slot == "_a" ? 0 : 1;
     const std::string prefix = "/dev/block/by-name/";
     const std::string configured = prefix + fs_mgr_get_super_partition_name(slot_number);
-    if (access(configured.c_str(), F_OK) == 0 &&
+    // LP geometry is stored in two 4096-byte copies after the reserved
+    // 4096-byte prefix. Reject ordinary filesystem partitions cheaply.
+    // On read failure, defer to liblp; never bypass its full validation.
+    const auto has_geometry = [](const std::string& path) {
+        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return true;
+        unsigned char magic[4] = {};
+        bool read_error = false;
+        bool found = false;
+        for (const off_t offset : {4096, 8192}) {
+            if (pread(fd, magic, sizeof(magic), offset) != static_cast<ssize_t>(sizeof(magic))) {
+                read_error = true;
+                continue;
+            }
+            if (magic[0] == 0x67 && magic[1] == 0x44 &&
+                magic[2] == 0x6c && magic[3] == 0x61) {
+                found = true;
+                break;
+            }
+        }
+        close(fd);
+        return found || read_error;
+    };
+    if (access(configured.c_str(), F_OK) == 0 && has_geometry(configured) &&
         android::fs_mgr::ReadMetadata(configured, slot_number)) return configured;
     std::string result;
     for (const std::string name : {"system", "vendor", "odm", "super"}) {
         const std::string path = prefix + name + slot;
         if (path == configured || access(path.c_str(), F_OK) != 0) continue;
-        if (!android::fs_mgr::ReadMetadata(path, slot_number)) continue;
+        if (!has_geometry(path) || !android::fs_mgr::ReadMetadata(path, slot_number)) continue;
         if (!result.empty()) {
             LOGERR("OP6xT: ambiguous retrofit metadata\\n");
             property_set("orangefox.op6xt.metadata_error", "1");
@@ -88,16 +111,91 @@ replace("partitionmanager.cpp", """while (access(fstabEntry.blk_device.c_str(), 
     }""")
 replace("gui/pages.cpp", """tw_y_offset = TW_Y_OFFSET;
 \t\ttw_w_offset = TW_W_OFFSET;
-\t\ttw_h_offset = TW_H_OFFSET;""", """tw_y_offset = gr_fb_height() == 2280 ? 100 : 80;
+\t\ttw_h_offset = TW_H_OFFSET;""", """tw_y_offset = 0;
         tw_w_offset = TW_W_OFFSET;
-        tw_h_offset = -tw_y_offset;""")
+        tw_h_offset = 0;""")
 replace("data.cpp", """int of_status_placement = (atoi(OF_STATUS_H) / 2) - 28;
   int of_center_y = atoi(OF_SCREEN_H) / 2;""", """const bool op6 = TWFunc::Fox_Property_Get("orangefox.op6xt.device") == "enchilada";
   const char* op6xt_screen = op6 ? "2280" : "2340";
-  const char* op6xt_status = op6 ? "100" : "80";
-  int of_status_placement = (atoi(op6xt_status) / 2) - 28;
+  const char* op6xt_status = op6 ? "168" : "148";
+  int of_status_placement = op6 ? 22 : 12;
   int of_center_y = atoi(op6xt_screen) / 2;""")
 replace("data.cpp", """mConst.SetValue(OF_SCREEN_H_S, OF_SCREEN_H);""", """mConst.SetValue(OF_SCREEN_H_S, op6xt_screen);""")
 replace("data.cpp", """mData.SetValue(OF_SCREEN_NAV_H_S, OF_SCREEN_H);""", """mData.SetValue(OF_SCREEN_NAV_H_S, op6xt_screen);""")
 replace("data.cpp", """mConst.SetValue(OF_STATUS_H_S, OF_STATUS_H);""", """mConst.SetValue(OF_STATUS_H_S, op6xt_status);""")
+# Replace Qualcomm's prepdecrypt only for this unified target. Upstream
+# deliberately skips real ROM patch levels during fastboot boot.
+qcom_common = Path(sys.argv[1]) / "device/qcom"
+candidates = [p for p in qcom_common.rglob("prepdecrypt.sh")
+              if "check_fastboot_boot()" in p.read_text()
+              or "OP6xT: bind decryption" in p.read_text()]
+if len(candidates) != 1:
+    raise SystemExit(f"Unexpected Qualcomm prepdecrypt source: {candidates}")
+candidates[0].write_text(Path(__file__).with_name("unified-prepdecrypt.sh").read_text(),
+                         newline="\n")
+# Preserve the existing action vibration default. The GUI displays these
+# raw values with a percent sign (although the backend uses duration).
+replace("data.cpp", 'mPersist.SetValue("tw_button_vibrate", vibra_defaults.at(0));',
+        'mPersist.SetValue("tw_button_vibrate", "5");')
+replace("data.cpp", 'mPersist.SetValue("tw_keyboard_vibrate", vibra_defaults.at(1));',
+        'mPersist.SetValue("tw_keyboard_vibrate", "10");')
+# Keep the already-mounted fscrypt superblock during data/media discovery.
+# Do not change general unmount/wipe semantics.
+replace("partition.cpp", 'void TWPartition::Setup_Data_Media() {',
+        'void TWPartition::Setup_Data_Media() {\n    const bool op6xt_data_was_mounted = Is_Mounted();')
+replace("partition.cpp", 'DataManager::SetValue(TW_INTERNAL_PATH, Mount_Point + "/media/0");\n\t\t\tUnMount(true);',
+        'DataManager::SetValue(TW_INTERNAL_PATH, Mount_Point + "/media/0");\n'
+        '            if (!Is_FBE || !op6xt_data_was_mounted) {\n'
+        '                UnMount(true);\n'
+        '            } else {\n'
+        '                // Refresh the storage alias without dropping the fscrypt superblock.\n'
+        '                if (umount2(Symlink_Mount_Point.c_str(), 0) != 0 && errno != EINVAL && errno != ENOENT)\n'
+        '                    LOGERR("OP6xT: cannot unmount old storage alias: %s\\n", strerror(errno));\n'
+        '                else if (!Bind_Mount(false))\n'
+        '                    LOGERR("OP6xT: cannot bind internal storage\\n");\n'
+        '            }')
+# Use the shipped Dark style as the initial theme, not a forced user setting.
+theme = root / "gui/theme/portrait_hdpi"
+style = theme / "themes/style.xml"
+dark = theme / "themes/styles/Dark.xml"
+style.write_bytes(dark.read_bytes())
+# Side indicators occupy the notch shoulders. The centered clock stays
+# in the reserved lower row, clear of either physical display cutout.
+status = theme / "pages/templates/statusbar.xml"
+xml = status.read_text()
+old = '<placement x="%center_x%" y="%status_info_y%" placement="5"/>'
+new = '<placement x="%center_x%" y="%op6xt_center_clock_y%" placement="5"/>'
+if xml.count(old) == 2:
+    status.write_text(xml.replace(old, new), newline="\n")
+elif xml.count(new) != 2:
+    raise SystemExit("Unexpected statusbar template")
+replace("gui/theme/portrait_hdpi/resources/vars.xml",
+        '<variable name="cutout_w" value="%status_h%-72"/>',
+        '<variable name="cutout_w" value="%status_h%-72"/>\n        <variable name="op6xt_center_clock_y" value="%status_h%-60"/>')
+replace("gui/theme/portrait_hdpi/pages/customization.xml",
+        '<listitem name="{@status_clock_center}">1<condition var1="cutout_clock" var2="0"/></listitem>',
+        '<listitem name="{@status_clock_center}">1</listitem>')
+# Both OP6 displays are 60 Hz. Do not starve rendering while continuous
+# touch reports arrive, and wait in the input poll rather than busy-spin.
+replace("gui/gui.cpp",
+        "bool got_event = input_handler.processInput(input_timeout_ms);",
+        "input_handler.processInput(input_timeout_ms);")
+replace("gui/gui.cpp",
+        "long timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);",
+        "constexpr long timeout = 1000000000L / 60;")
+replace("gui/gui.cpp", "\t\tinput_timeout_ms = 0;\n\t} while (1);",
+        "\t\tinput_timeout_ms = static_cast<int>((timeout - diff.tv_nsec + 999999) / 1000000);\n\t} while (1);")
+replace("gui/gui.cpp", "idle_frames > 15 ? 1000 : 0",
+        "idle_frames > 30 ? 1000 : 0")
+replace("gui/gui.cpp", "input_event ev;\n\tint ret = ev_get(&ev, timeout_ms);",
+        "input_event ev{};\n\tint ret = ev_get(&ev, timeout_ms);")
+# EROFS is intrinsically read-only regardless of the current mount toggle.
+replace("partition.cpp", 'if (Mount_Read_Only)\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")',
+        'if (Mount_Read_Only || Current_File_System == "erofs")\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")')
+# Settings already live on internal storage; do not repeatedly attempt an
+# undefined /persist filesystem mount (raw persist_image backup stays intact).
+replace("data.cpp", 'if (PartitionManager.Mount_By_Path("/persist", false))',
+        'if (PartitionManager.Find_Partition_By_Path("/persist") != nullptr &&\n      PartitionManager.Mount_By_Path("/persist", false))')
+replace("gui/gui.cpp", "// This is really 2 or TW_FRAMERATE times per second\n\t\t// As long as we get events, increase the timeout so we can catch up with input",
+        "// Bound input draining to a display frame, even during continuous touch.")
 print("Unified recovery source patches applied.")

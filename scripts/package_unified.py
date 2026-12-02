@@ -1,6 +1,9 @@
 """Create two v1 boot images from one compiled recovery and one installer."""
 import argparse
 import hashlib
+import lzma
+import subprocess
+import zlib
 import pathlib
 import re
 import struct
@@ -47,6 +50,34 @@ def make_image(header, kernel, ramdisk):
     assert split_image(out)[1:] == (kernel, ramdisk)
     return out
 
+def ramdisk_lzma(ramdisk):
+    # The Android build emits legacy LZ4. Recompress losslessly, without
+    # changing any CPIO entries, using the format tested on SDM845.
+    if ramdisk.startswith(b"\x02\x21\x4c\x18"):
+        raw = subprocess.run(["lz4", "-d", "-c", "-"], input=ramdisk,
+                             stdout=subprocess.PIPE, check=True).stdout
+    elif ramdisk.startswith(b"\x1f\x8b"):
+        raw = zlib.decompress(ramdisk, 31)
+    else:
+        raw = lzma.decompress(ramdisk, format=lzma.FORMAT_ALONE)
+    if not raw.startswith((b"070701", b"070702")):
+        raise ValueError("Ramdisk is not a newc CPIO archive")
+    result = lzma.compress(raw, format=lzma.FORMAT_ALONE, preset=5)
+    if lzma.decompress(result, format=lzma.FORMAT_ALONE) != raw:
+        raise ValueError("LZMA ramdisk round-trip failed")
+    print(f"Ramdisk: {len(ramdisk)} -> {len(result)} bytes")
+    return result
+
+def require_lzma_kernel(kernel):
+    raw = zlib.decompressobj(31).decompress(kernel)
+    start = raw.find(b"IKCFG_ST")
+    end = raw.find(b"IKCFG_ED", start + 8)
+    if start < 0 or end < 0:
+        raise ValueError("Kernel config unavailable")
+    config = zlib.decompress(raw[start+8:end], 31)
+    if b"CONFIG_RD_LZMA=y" not in config.splitlines():
+        raise ValueError("Kernel lacks LZMA initramfs support")
+
 def patch_installer(text, slot_code):
     text = re.sub(r'^TARGET_DEVICE=.*$', 'TARGET_DEVICE="OP6xT"', text, count=1, flags=re.M)
     text = re.sub(r'^TARGET_DEVICE_ALT=.*$', 'TARGET_DEVICE_ALT="enchilada, fajita, OnePlus6, OnePlus6T, A6000, A6003, A6010, A6013"', text, count=1, flags=re.M)
@@ -66,6 +97,10 @@ def patch_installer(text, slot_code):
     if text.count(old) != 1:
         raise ValueError("Unsupported CheckRequirements")
     text = text.replace(old, guard, 1)
+    old_unpack = '"$tool" unpack recovery.img || abort'
+    if text.count(old_unpack) != 1:
+        raise ValueError("Unexpected upstream ramdisk unpack")
+    text = text.replace(old_unpack, '"$tool" unpack -n recovery.img || abort', 1)
     start = text.index("# deal with both slots", text.index("# deal with ramdisk cpio"))
     end = text.index("# tidy up", start)
     if "repack boot.img" not in text[start:end]:
@@ -81,9 +116,11 @@ def package(source, kernels, output):
         header, base_kernel, ramdisk = split_image(original.read("recovery.img"))
         if base_kernel != (kernels/"Image-4.9.gz-dtb").read_bytes():
             raise ValueError("Built image does not contain expected 4.9 prebuilt")
+        ramdisk = ramdisk_lzma(ramdisk)
         images = {}
         for version in ("4.9", "4.19"):
             k = (kernels/f"Image-{version}.gz-dtb").read_bytes()
+            require_lzma_kernel(k)
             images[version] = make_image(header, k, ramdisk)
         text = patch_installer(original.read(INSTALLER).decode(),
                                pathlib.Path(__file__).with_name("unified-install-slots.sh").read_text())
