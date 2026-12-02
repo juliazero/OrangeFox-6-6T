@@ -139,21 +139,84 @@ replace("data.cpp", 'mPersist.SetValue("tw_button_vibrate", vibra_defaults.at(0)
         'mPersist.SetValue("tw_button_vibrate", "5");')
 replace("data.cpp", 'mPersist.SetValue("tw_keyboard_vibrate", vibra_defaults.at(1));',
         'mPersist.SetValue("tw_keyboard_vibrate", "10");')
-# Keep the already-mounted fscrypt superblock during data/media discovery.
-# Do not change general unmount/wipe semantics.
+# Preserve the decrypted fscrypt superblock during data/media discovery,
+# but never accumulate bind mounts on the internal storage alias.
 replace("partition.cpp", 'void TWPartition::Setup_Data_Media() {',
         'void TWPartition::Setup_Data_Media() {\n    const bool op6xt_data_was_mounted = Is_Mounted();')
+# Upgrade a reused source tree patched with the earlier FBE fix.
+p = root / "partition.cpp"
+s = p.read_text()
+old_refresh = """                // Refresh the storage alias without dropping the fscrypt superblock.
+                if (umount2(Symlink_Mount_Point.c_str(), 0) != 0 && errno != EINVAL && errno != ENOENT)
+                    LOGERR("OP6xT: cannot unmount old storage alias: %s\\n", strerror(errno));
+                else if (!Bind_Mount(false))
+                    LOGERR("OP6xT: cannot bind internal storage\\n");"""
+new_refresh = """                // Bind_Mount is idempotent and refreshes a stale alias.
+                if (!Bind_Mount(false))
+                    LOGERR("OP6xT: cannot bind internal storage\\n");"""
+if old_refresh in s:
+    p.write_text(s.replace(old_refresh, new_refresh, 1), newline="\n")
 replace("partition.cpp", 'DataManager::SetValue(TW_INTERNAL_PATH, Mount_Point + "/media/0");\n\t\t\tUnMount(true);',
         'DataManager::SetValue(TW_INTERNAL_PATH, Mount_Point + "/media/0");\n'
         '            if (!Is_FBE || !op6xt_data_was_mounted) {\n'
         '                UnMount(true);\n'
-        '            } else {\n'
-        '                // Refresh the storage alias without dropping the fscrypt superblock.\n'
-        '                if (umount2(Symlink_Mount_Point.c_str(), 0) != 0 && errno != EINVAL && errno != ENOENT)\n'
-        '                    LOGERR("OP6xT: cannot unmount old storage alias: %s\\n", strerror(errno));\n'
-        '                else if (!Bind_Mount(false))\n'
-        '                    LOGERR("OP6xT: cannot bind internal storage\\n");\n'
+        '            } else {\n' + new_refresh + '\n'
         '            }')
+replace("partition.cpp", "bool TWPartition::Bind_Mount(bool Display_Error) {",
+        """// Only clear the dedicated internal-storage alias, never an arbitrary path.
+static bool Op6xtClearDataAlias(const std::string& path) {
+    if (path.empty())
+        return true;
+    if (path != "/sdcard" && path != "/emmc")
+        return false;
+    struct stat st {};
+    if (lstat(path.c_str(), &st) != 0)
+        return errno == ENOENT;
+    if (!S_ISDIR(st.st_mode))
+        return false;
+    // A previous recovery may have stacked multiple mounts. Use ordinary
+    // unmounts: a detached but referenced filesystem is unsafe to format.
+    for (int i = 0; i < 32; ++i) {
+        if (umount2(path.c_str(), 0) == 0)
+            continue;
+        if (errno == EINVAL || errno == ENOENT)
+            return true;
+        LOGERR("OP6xT: storage alias %s is busy: %s\\\\n", path.c_str(), strerror(errno));
+        return false;
+    }
+    LOGERR("OP6xT: too many storage alias mounts\\\\n");
+    return false;
+}
+
+bool TWPartition::Bind_Mount(bool Display_Error) {
+    if (Mount_Point == "/data" && !Symlink_Mount_Point.empty()) {
+        struct stat source {}, target {};
+        if (stat(Symlink_Path.c_str(), &source) == 0 &&
+            stat(Symlink_Mount_Point.c_str(), &target) == 0 &&
+            source.st_dev == target.st_dev && source.st_ino == target.st_ino)
+            return true;
+        if (!Op6xtClearDataAlias(Symlink_Mount_Point))
+            return false;
+    }""")
+replace("partition.cpp", "bool TWPartition::UnMount(bool Display_Error, int flags) {",
+        """bool TWPartition::UnMount(bool Display_Error, int flags) {
+    if (Mount_Point == "/data") {
+        if (Is_Mounted() && Is_Storage && MTP_Storage_ID > 0)
+            PartitionManager.Remove_MTP_Storage(MTP_Storage_ID);
+        // Clear all storage aliases even when /data was already unmounted.
+        if (!Op6xtClearDataAlias(Symlink_Mount_Point))
+            return false;
+        if (!Is_Mounted())
+            return true;
+        // Never report a lazy detach as a successful userdata unmount.
+        if (umount2(Mount_Point.c_str(), 0) == 0 && !Is_Mounted())
+            return true;
+        if (Display_Error)
+            gui_msg(Msg(msg::kError, "fail_unmount=Failed to unmount '{1}' ({2})")(Mount_Point)(strerror(errno)));
+        else
+            LOGINFO("OP6xT: unable to unmount userdata: %s\\\\n", strerror(errno));
+        return false;
+    }""")
 # Use the shipped Dark style as the initial theme, not a forced user setting.
 theme = root / "gui/theme/portrait_hdpi"
 style = theme / "themes/style.xml"
