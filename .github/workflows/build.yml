@@ -39,6 +39,7 @@ jobs:
           git config --global user.name orangefox-ci
           git config --global user.email orangefox-ci@users.noreply.github.com
           git config --global advice.detachedHead false
+          git config --global http.version HTTP/1.1
       - name: Check source inputs
         run: |
           bash -n build-local.sh
@@ -52,7 +53,24 @@ jobs:
           USE_SSH: '0'
           DEVICE: ${{ matrix.device }}
           KERNEL: ${{ matrix.kernel }}
-        run: bash build-local.sh "$HOME/fox_12.1" "$DEVICE" "$KERNEL"
+        run: |
+          set -o pipefail
+          bash build-local.sh "$HOME/fox_12.1" "$DEVICE" "$KERNEL" 2>&1 | tee "build-$DEVICE-$KERNEL.log"
+      - name: Summarize failure
+        if: failure()
+        env:
+          DEVICE: ${{ matrix.device }}
+          KERNEL: ${{ matrix.kernel }}
+        run: |
+          log="build-$DEVICE-$KERNEL.log"
+          if [[ -f "$log" ]]; then
+            tail -80 "$log"
+            echo '### Build failure (last 80 lines)' >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            tail -80 "$log" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          df -h
       - name: Verify boot image
         env:
           DEVICE: ${{ matrix.device }}
