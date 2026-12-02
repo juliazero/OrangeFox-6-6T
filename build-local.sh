@@ -50,13 +50,41 @@ cd "$root"
 export FOX_BUILD_DEVICE="$device"
 # Keep generated images isolated; compiler objects are shared via ccache.
 export OUT_DIR="$root/out-$device-$kernel"
+# Android's envsetup uses non-zero tests and optional commands as normal
+# control flow. Do not propagate our strict shell options or ERR trap into it.
+# Validate actual setup results and check lunch/build status explicitly.
 stage=envsetup
+trap - ERR
+set +e +E +o pipefail
 source build/envsetup.sh
+# Some upstream envsetup revisions return the status of an optional test.
+# Functions, rather than the last optional command, are the setup contract.
+if ! declare -F lunch >/dev/null || ! declare -F mka >/dev/null; then
+  echo "Android envsetup did not define lunch/mka" >&2
+  exit 1
+fi
+stage=device-env
 source "device/oneplus/$device/vendorsetup.sh"
+if [[ $? != 0 ]]; then
+  echo "Device vendorsetup failed" >&2
+  exit 1
+fi
 stage=lunch
 lunch "ofox_${device}-eng"
+rc=$?
+if [[ "$rc" != 0 || "$TARGET_PRODUCT" != "ofox_${device}" ]]; then
+  echo "Lunch failed: rc=$rc TARGET_PRODUCT=$TARGET_PRODUCT" >&2
+  exit 1
+fi
 stage=compile
 mka bootimage
+rc=$?
+if [[ "$rc" != 0 ]]; then
+  echo "Android build failed: rc=$rc" >&2
+  exit "$rc"
+fi
+set -Eeo pipefail
+trap 'rc=$?; echo "ERROR: stage=${stage:-setup} line=$LINENO status=$rc" >&2; exit "$rc"' ERR
 stage=collect
 output="$tree/build-output/$device/$kernel"
 mkdir -p "$output"
