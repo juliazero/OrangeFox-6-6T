@@ -217,6 +217,90 @@ replace("gui/console.cpp",
 \t\t// The main GUI loop renders the entire page on return value 2.
 \t\treturn 2;
 \t}""")
+# A hidden console must not parse, wrap, or invalidate the page.
+replace("gui/console.cpp", "int GUIConsole::Update(void)\n{",
+        "int GUIConsole::Update(void)\n{\n\tif (!isConditionTrue())\n\t\treturn 0;")
+# A full-page redraw is already scheduled by return value 2. Avoid drawing
+# scroll lists and progress bars immediately before that redraw.
+for file in ("gui/fileselector.cpp", "gui/listbox.cpp"):
+    replace(file,
+            """if (mUpdate) {
+\t\tmUpdate = 0;
+\t\tif (Render() == 0)
+\t\t\treturn 2;
+\t}""",
+            """if (mUpdate) {
+\t\tmUpdate = 0;
+\t\treturn 2;
+\t}""")
+replace("gui/progressbar.cpp",
+        """if (RenderInternal() != 0)
+\t\treturn -1;
+\treturn 2;""",
+        "return 2;")
+# Track the actual rendered battery state per object, not a shared
+# frame counter that forces full-page repaint even with unchanged data.
+replace("gui/objects.hpp",
+        """bool mStateMode;
+\tImageResource* mCharge;""",
+        """bool mStateMode;
+\tint mLastBatteryPercent = -1;
+\tint mLastBatteryCharge = -1;
+\tint mLastBatteryIcon = -1;
+\tstd::string mLastBatteryText;
+\tlong long mNextBatteryPollMs = 0;
+\tImageResource* mCharge;""")
+replace("gui/battery.cpp",
+        """int textW = twrpTruetype::gr_ttf_measureEx(mBatteryPercentStr.c_str(), fontResource);""",
+        """mLastBatteryPercent = mBatteryPercent;
+\tmLastBatteryCharge = mBatteryCharge;
+\tmLastBatteryIcon = mBatteryIcon;
+\tmLastBatteryText = mBatteryPercentStr;
+\tint textW = twrpTruetype::gr_ttf_measureEx(mBatteryPercentStr.c_str(), fontResource);""")
+replace("gui/battery.cpp",
+        """const uint_fast8_t threshold = 16;
+\tstatic uint_fast8_t updateCounter = threshold;
+
+\t// update the battery info on the status bar
+\tif (updateCounter)
+\t\tupdateCounter--;
+\telse {
+\t\tupdateCounter = threshold;
+\t\treturn 2;
+\t}
+
+\treturn 0;""",
+        """struct timespec now{};
+\tif (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+\t\treturn 0;
+\tconst long long now_ms = static_cast<long long>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+\tif (now_ms < mNextBatteryPollMs)
+\t\treturn 0;
+\tmNextBatteryPollMs = now_ms + 500;
+\tconst int percent = DataManager::GetIntValue("tw_battery");
+\tconst int charge = DataManager::GetIntValue("charging_now");
+\tconst int icon = DataManager::GetIntValue("enable_battery");
+\tconst std::string text = icon == 0 ? DataManager::GetStrValue("tw_battery_charge") :
+\t\tDataManager::GetStrValue("tw_battery") + "%";
+\treturn (percent != mLastBatteryPercent || charge != mLastBatteryCharge ||
+\t\ticon != mLastBatteryIcon || text != mLastBatteryText) ? 2 : 0;""")
+# Compare the displayed (possibly truncated) string, rather than comparing
+# the untruncated source against the truncated value from Render().
+replace("gui/text.cpp",
+        """std::string newValue = gui_parse_text(mText);
+\tif (mLastValue == newValue)
+\t\treturn 0;
+\telse
+\t\tmLastValue = newValue;
+\treturn 2;""",
+        """std::string newValue = gui_parse_text(mText);
+\tif (mLimit && static_cast<int>(newValue.length()) > mLength)
+\t\tnewValue = "..." + newValue.substr(newValue.length() - mLength);
+\tif (mLastValue == newValue) {
+\t\tmVarChanged = 0;
+\t\treturn 0;
+\t}
+\treturn 2;""")
 # EROFS is intrinsically read-only regardless of the current mount toggle.
 replace("partition.cpp", 'if (Mount_Read_Only)\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")',
         'if (Mount_Read_Only || Current_File_System == "erofs")\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")')
