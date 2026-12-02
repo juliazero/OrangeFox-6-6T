@@ -159,55 +159,14 @@ theme = root / "gui/theme/portrait_hdpi"
 style = theme / "themes/style.xml"
 dark = theme / "themes/styles/Dark.xml"
 style.write_bytes(dark.read_bytes())
-# Place the entire status row below the physical cutout (100/80 px).
-# Keep zero global offsets so the console gesture starts at the top edge.
-# Old center-clock preferences migrate to the normal left-clock default.
-data = root / "data.cpp"
-text = data.read_text()
-old = "  mPersist.LoadValues();\n"
-new = old + '  if (mPersist.GetIntValue("center_clock") == 1)\n    mPersist.SetValue("center_clock", "2");\n'
-if text.count(new) == 2:
-    pass
-elif text.count(old) == 2 and new not in text:
-    data.write_text(text.replace(old, new), newline="\n")
-else:
-    raise SystemExit("Unexpected settings load sites")
-
-status = theme / "pages/templates/statusbar.xml"
-xml = status.read_text()
-# Drop the center-clock text and its three battery styles, not the
-# independent simulation warning.
-import re
-pattern = r'(?ms)^\t\t\t<(text|battery)(?: [^>]+)?>\n.*?^\t\t\t</\1>\n'
-def remove_center(match):
-    return "" if '<condition var1="center_clock" var2="1"/>' in match.group() else match.group()
-center_count = xml.count('<condition var1="center_clock" var2="1"/>')
-if center_count == 4:
-    xml = re.sub(pattern, remove_center, xml)
-    assert '<condition var1="center_clock" var2="1"/>' not in xml
-    xml = xml.replace("\t\t\t<!-- Center clock battery styles -->\n", "")
-    status.write_text(xml, newline="\n")
-elif center_count != 0:
-    raise SystemExit("Unexpected center clock objects")
-# Make left and right available on both centered-notch devices and shrink
-# the list and subsequent groups by one row.
-custom = theme / "pages/customization.xml"
-xml = custom.read_text()
-start = xml.index('<page name="ext_custom_status">')
-end = xml.index('</page>', start)
-page = xml[start:end]
-center = '\t\t\t\t<listitem name="{@status_clock_center}">1<condition var1="cutout_clock" var2="0"/></listitem>\n'
-if center in page:
-    page = page.replace(center, '')
-    page = page.replace('<listitem name="{@status_clock_right}">0<condition var1="cutout_clock" op="&lt;=" var2="1"/></listitem>',
-                        '<listitem name="{@status_clock_right}">0</listitem>')
-    page = page.replace('h="%lb_group_l3%"/>\n\t\t\t\t<data name="center_clock"/>',
-                        'h="%lb_group_l2%"/>\n\t\t\t\t<data name="center_clock"/>')
-    for var in ("row3_2a_y", "row3_3a_y", "row6_1a_y", "row6_2a_y"):
-        page = page.replace('y="%' + var + '%"', 'y="%' + var + '%-90"')
-    custom.write_text(xml[:start] + page + xml[end:], newline="\n")
-elif "status_clock_center" in page:
-    raise SystemExit("Unexpected clock position list")
+# All clock positions fit below the physical cutout. Preserve existing
+# user preferences and expose Center and Right regardless of notch type.
+replace("gui/theme/portrait_hdpi/pages/customization.xml",
+        '<listitem name="{@status_clock_center}">1<condition var1="cutout_clock" var2="0"/></listitem>',
+        '<listitem name="{@status_clock_center}">1</listitem>')
+replace("gui/theme/portrait_hdpi/pages/customization.xml",
+        '<listitem name="{@status_clock_right}">0<condition var1="cutout_clock" op="&lt;=" var2="1"/></listitem>',
+        '<listitem name="{@status_clock_right}">0</listitem>')
 # The top-edge hit region includes the notch shoulders AND the status
 # row. Shorten the downward travel threshold for this gesture only.
 replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
@@ -219,10 +178,6 @@ replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
 \t\t\t\t<fill color="#00000000"/>
 \t\t\t\t<settings side="3" sense="120" />
 \t\t\t\t<action function="overlay">console</action>""")
-# Pie is the default battery style; persisted user choices remain intact.
-replace("gui/theme/portrait_hdpi/resources/vars.xml",
-        '<variable name="style_battery" value="2" persist="1"/>',
-        '<variable name="style_battery" value="0" persist="1"/>')
 # Retain upstream input scheduling after the 60 Hz experiment regressed
 # rendering performance. Keep only the independent initialization fix.
 replace("gui/gui.cpp", "input_event ev;\n\tint ret = ev_get(&ev, timeout_ms);",
