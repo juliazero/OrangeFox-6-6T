@@ -210,6 +210,10 @@ if center in page:
     custom.write_text(xml[:start] + page + xml[end:], newline="\n")
 elif "status_clock_center" in page:
     raise SystemExit("Unexpected clock position list")
+# Pie is the default battery style; persisted user choices remain intact.
+replace("gui/theme/portrait_hdpi/resources/vars.xml",
+        '<variable name="style_battery" value="2" persist="1"/>',
+        '<variable name="style_battery" value="0" persist="1"/>')
 # Retain upstream input scheduling after the 60 Hz experiment regressed
 # rendering performance. Keep only the independent initialization fix.
 replace("gui/gui.cpp", "input_event ev;\n\tint ret = ev_get(&ev, timeout_ms);",
