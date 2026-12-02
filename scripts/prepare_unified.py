@@ -178,26 +178,26 @@ replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
 \t\t\t\t<fill color="#00000000"/>
 \t\t\t\t<settings side="3" sense="120" />
 \t\t\t\t<action function="overlay">console</action>""")
-# Keep the normal OrangeFox frame rate, but never let continuous input
-# defer drag dispatch and rendering for half a second.
+# Restore the previously tested input scheduling; retain the independent
+# initialization fix. Undo the bounded polling experiment on reused trees.
 replace("gui/gui.cpp", "input_event ev;\n\tint ret = ev_get(&ev, timeout_ms);",
         "input_event ev{};\n\tint ret = ev_get(&ev, timeout_ms);")
-replace("gui/gui.cpp",
-        "bool got_event = input_handler.processInput(input_timeout_ms);",
-        "input_handler.processInput(input_timeout_ms);")
-replace("gui/gui.cpp",
-        """// This is really 2 or TW_FRAMERATE times per second
-\t\t// As long as we get events, increase the timeout so we can catch up with input
-\t\tlong timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);""",
-        """// Bound input draining to the normal frame interval.
-\t\tconst long timeout = 1000000000L / TW_FRAMERATE;""")
-replace("gui/gui.cpp", "if (diff.tv_sec || diff.tv_nsec > timeout)",
-        "if (diff.tv_sec || diff.tv_nsec >= timeout)")
-replace("gui/gui.cpp", "\t\tinput_timeout_ms = 0;\n\t} while (1);",
-        "\t\tinput_timeout_ms = static_cast<int>((timeout - diff.tv_nsec + 999999) / 1000000);\n\t} while (1);")
-# Idle waits must not delay touch-hold/repeat or background UI updates by 1s.
-replace("gui/gui.cpp", "idle_frames > 15 ? 1000 : 0",
-        "idle_frames > 15 ? 100 : 0")
+p = root / "gui/gui.cpp"
+s = p.read_text()
+for old, new in (
+    ("input_handler.processInput(input_timeout_ms); // get inputs but don't send drag notices",
+     "bool got_event = input_handler.processInput(input_timeout_ms); // get inputs but don't send drag notices"),
+    ("// Bound input draining to the normal frame interval.\n\t\tconst long timeout = 1000000000L / TW_FRAMERATE;",
+     "// This is really 2 or TW_FRAMERATE times per second\n\t\t// As long as we get events, increase the timeout so we can catch up with input\n\t\tlong timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);"),
+    ("if (diff.tv_sec || diff.tv_nsec >= timeout)", "if (diff.tv_sec || diff.tv_nsec > timeout)"),
+    ("\t\tinput_timeout_ms = static_cast<int>((timeout - diff.tv_nsec + 999999) / 1000000);\n\t} while (1);", "\t\tinput_timeout_ms = 0;\n\t} while (1);"),
+    ("idle_frames > 15 ? 100 : 0", "idle_frames > 15 ? 1000 : 0"),
+):
+    if new not in s:
+        if s.count(old) != 1:
+            raise SystemExit(f"Unexpected GUI scheduling source: {old[:80]}")
+        s = s.replace(old, new, 1)
+p.write_text(s, newline="\n")
 # Apply brightness in one operation; never publish intermediate values
 # (max * pct) to other UI objects during dragging.
 replace("gui/action.cpp",
