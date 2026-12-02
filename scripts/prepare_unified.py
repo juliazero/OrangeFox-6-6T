@@ -175,20 +175,48 @@ replace("gui/theme/portrait_hdpi/resources/vars.xml",
 replace("gui/theme/portrait_hdpi/pages/customization.xml",
         '<listitem name="{@status_clock_center}">1<condition var1="cutout_clock" var2="0"/></listitem>',
         '<listitem name="{@status_clock_center}">1</listitem>')
-# Both OP6 displays are 60 Hz. Do not starve rendering while continuous
-# touch reports arrive, and wait in the input poll rather than busy-spin.
-replace("gui/gui.cpp",
-        "bool got_event = input_handler.processInput(input_timeout_ms);",
-        "input_handler.processInput(input_timeout_ms);")
-replace("gui/gui.cpp",
-        "long timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);",
-        "constexpr long timeout = 1000000000L / 60;")
-replace("gui/gui.cpp", "\t\tinput_timeout_ms = 0;\n\t} while (1);",
-        "\t\tinput_timeout_ms = static_cast<int>((timeout - diff.tv_nsec + 999999) / 1000000);\n\t} while (1);")
-replace("gui/gui.cpp", "idle_frames > 15 ? 1000 : 0",
-        "idle_frames > 30 ? 1000 : 0")
+# Retain upstream input scheduling after the 60 Hz experiment regressed
+# rendering performance. Keep only the independent initialization fix.
 replace("gui/gui.cpp", "input_event ev;\n\tint ret = ev_get(&ev, timeout_ms);",
         "input_event ev{};\n\tint ret = ev_get(&ev, timeout_ms);")
+# Console auto-follow must not mark the view dirty every frame. Only
+# follow new lines or explicitly opening the console. Render once via
+# PageManager, which draws the page and its overlays in the correct order.
+replace("gui/console.cpp",
+        """AddLines(&gConsole, &gConsoleColor, &mLastCount, &rConsole, &rConsoleColor);
+\tpthread_mutex_unlock(&console_lock);
+\tGUIScrollList::Render();""",
+        """const bool addedNewText = AddLines(&gConsole, &gConsoleColor, &mLastCount, &rConsole, &rConsoleColor);
+\tpthread_mutex_unlock(&console_lock);
+\tif (addedNewText && scrollToEnd && !rConsole.empty())
+\t\tSetVisibleListLocation(rConsole.size() - 1);
+\tGUIScrollList::Render();""")
+replace("gui/console.cpp",
+        """// Any time we activate the console, we reset the position
+\t\tSetVisibleListLocation(rConsole.size() - 1);""",
+        """// Any time we activate the console, we reset the position
+\t\tif (!rConsole.empty())
+\t\t\tSetVisibleListLocation(rConsole.size() - 1);""")
+replace("gui/console.cpp",
+        """if (scrollToEnd) {
+\t\t// keep the last line in view
+\t\tSetVisibleListLocation(rConsole.size() - 1);
+\t}""",
+        """if (addedNewText && scrollToEnd && !rConsole.empty()) {
+\t\t// Follow new output, not every idle frame.
+\t\tSetVisibleListLocation(rConsole.size() - 1);
+\t}""")
+replace("gui/console.cpp",
+        """if (mUpdate) {
+\t\tmUpdate = 0;
+\t\tif (Render() == 0)
+\t\t\treturn 2;
+\t}""",
+        """if (mUpdate) {
+\t\tmUpdate = 0;
+\t\t// The main GUI loop renders the entire page on return value 2.
+\t\treturn 2;
+\t}""")
 # EROFS is intrinsically read-only regardless of the current mount toggle.
 replace("partition.cpp", 'if (Mount_Read_Only)\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")',
         'if (Mount_Read_Only || Current_File_System == "erofs")\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")')
@@ -196,6 +224,4 @@ replace("partition.cpp", 'if (Mount_Read_Only)\n\t\tflags |= MS_RDONLY;\n\telse\
 # undefined /persist filesystem mount (raw persist_image backup stays intact).
 replace("data.cpp", 'if (PartitionManager.Mount_By_Path("/persist", false))',
         'if (PartitionManager.Find_Partition_By_Path("/persist") != nullptr &&\n      PartitionManager.Mount_By_Path("/persist", false))')
-replace("gui/gui.cpp", "// This is really 2 or TW_FRAMERATE times per second\n\t\t// As long as we get events, increase the timeout so we can catch up with input",
-        "// Bound input draining to a display frame, even during continuous touch.")
 print("Unified recovery source patches applied.")
