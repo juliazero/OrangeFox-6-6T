@@ -19,8 +19,6 @@ shutil.copyfile(source, root / "prebuilt/Image.gz-dtb")
 for candidate in (root / "prebuilt").glob("Image-*.gz-dtb"):
     candidate.unlink()
 if kernel == "4.9":
-    board = root / "BoardConfig.mk"
-    board.write_text(board.read_text().replace("BOARD_RAMDISK_USE_LZ4 := false", "BOARD_RAMDISK_USE_LZ4 := true"), encoding="utf8", newline="\n")
     fstab = root / "recovery/root/system/etc/recovery.fstab"
     fstab.write_text(fstab.read_text().replace("fileencryption=aes-256-xts:aes-256-cts:v2,fsverity,quota", "fileencryption=ice:aes-256-cts,quota,reservedsize=512M"), encoding="utf8", newline="\n")
 # Both kernels are sourced from the OP6 series SDM845 family; physical test required.
@@ -40,8 +38,6 @@ for path in root.rglob("*"):
         if path.name == "device.mk":
             text = text.replace("TARGET_SCREEN_HEIGHT := 2280", "TARGET_SCREEN_HEIGHT := 2340")
     if path.name == "vendorsetup.sh":
-        if kernel == "4.19":
-            text = text.replace("export OF_USE_LZ4_COMPRESSION=1", "export OF_USE_LZ4_COMPRESSION=0")
         aliases = "enchilada, OnePlus6, oneplus 6, A6000, A6003" if device == "enchilada" else "fajita, OnePlus6T, oneplus 6t, A6010, A6013"
         text = "\n".join(f'export {line.split("=")[0].split()[-1]}="{aliases}"' if line.startswith(("export TARGET_DEVICE_ALT=", "export FOX_TARGET_DEVICES=")) else line for line in text.splitlines()) + "\n"
     path.write_text(text, "utf8", newline="\n")

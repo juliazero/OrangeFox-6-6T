@@ -22,18 +22,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        device: ${{ fromJSON(inputs.device == 'fajita' && '["fajita"]' || inputs.device == 'enchilada' && '["enchilada"]' || '["fajita","enchilada"]') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     env:
-      DEVICE: ${{ matrix.device }}
+      DEVICE_SELECTION: ${{ inputs.device || 'both' }}
       KERNEL_SELECTION: ${{ inputs.kernel || 'both' }}
       USE_CCACHE: '1'
       CCACHE_EXEC: /usr/bin/ccache
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_COMPILERCHECK: content
       GIT_TERMINAL_PROMPT: '0'
       REPO_NO_INTERACTIVE: '1'
@@ -64,20 +59,23 @@ jobs:
         uses: actions/cache/restore@v4
         id: compiler-cache
         with:
-          path: .ccache
-          key: ccache-v1-ubuntu22-fox12.1-${{ matrix.device }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ~/fox_12.1/.ccache
+          key: ccache-v2-ubuntu22-fox12.1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ccache-v1-ubuntu22-fox12.1-${{ matrix.device }}-
+            ccache-v2-ubuntu22-fox12.1-
             ccache-v1-ubuntu22-fox12.1-
       - name: Configure compiler cache
         run: |
-          mkdir -p "$CCACHE_DIR"
-          ccache --max-size 2G
+          export CCACHE_DIR="$HOME/fox_12.1/.ccache"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$CCACHE_DIR/tmp"
+          ccache --max-size 4G
           ccache --zero-stats
           ccache --show-config
       - name: Check source inputs
         run: |
           bash -n build-local.sh
+          bash -n scripts/build-selected.sh
           bash -c 'source vendorsetup.sh; test "$FOX_VANILLA_BUILD:$OF_SUPPORT_ALL_BLOCK_OTA_UPDATES:$OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES" = "1:0:1"'
           python3 -m py_compile scripts/*.py
           sha256sum -c kernels.sha256
@@ -85,30 +83,12 @@ jobs:
       - name: Sync sources once
         run: |
           set -o pipefail
-          bash build-local.sh "$HOME/fox_12.1" "$DEVICE" 4.19 --sync-only 2>&1 | tee "sync-$DEVICE.log"
+          bash build-local.sh "$HOME/fox_12.1" fajita 4.9 --sync-only 2>&1 | tee sync-sources.log
       - name: Build requested kernel variants
         id: compile
         run: |
           set -o pipefail
-          result=0
-          for kernel in 4.9 4.19; do
-            if [[ "$KERNEL_SELECTION" != both && "$KERNEL_SELECTION" != "$kernel" ]]; then
-              continue
-            fi
-            log="build-$DEVICE-$kernel.log"
-            if bash build-local.sh "$HOME/fox_12.1" "$DEVICE" "$kernel" 2>&1 | tee "$log" &&
-               python3 scripts/verify_images.py "build-output/$DEVICE/$kernel" "$kernel" 2>&1 | tee -a "$log"; then
-              echo "ok_${kernel/./_}=true" >> "$GITHUB_OUTPUT"
-            else
-              result=1
-              echo "::error::Build failed for $DEVICE kernel $kernel"
-            fi
-            # Keep source tree and compiler cache, but release per-variant output space.
-            rm -rf "$HOME/fox_12.1/out-$DEVICE-$kernel"
-            df -h "$HOME/fox_12.1"
-            ccache --show-stats
-          done
-          exit "$result"
+          bash scripts/build-selected.sh "$HOME/fox_12.1" "$DEVICE_SELECTION" "$KERNEL_SELECTION"
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats || true
@@ -116,12 +96,12 @@ jobs:
         if: ${{ always() && steps.compiler-cache.outcome == 'success' && steps.compile.outcome != 'skipped' }}
         uses: actions/cache/save@v4
         with:
-          path: .ccache
+          path: ~/fox_12.1/.ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
       - name: Summarize failure
         if: failure()
         run: |
-          for log in sync-"$DEVICE".log build-"$DEVICE"-*.log; do
+          for log in sync-sources.log build-*.log; do
             [[ -f "$log" ]] || continue
             echo "### $log (last 80 lines)" >> "$GITHUB_STEP_SUMMARY"
             echo '~~~text' >> "$GITHUB_STEP_SUMMARY"
@@ -130,25 +110,39 @@ jobs:
           done
           df -h
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.compile.outputs.ok_4_9 == 'true' }}
+        if: ${{ always() && steps.compile.outputs.ok_fajita_4_9 == 'true' }}
         with:
-          name: OrangeFox-${{ matrix.device }}-kernel-4.9-${{ github.sha }}
-          path: build-output/${{ matrix.device }}/4.9/
+          name: OrangeFox-fajita-kernel-4.9-${{ github.sha }}
+          path: build-output/fajita/4.9/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.compile.outputs.ok_4_19 == 'true' }}
+        if: ${{ always() && steps.compile.outputs.ok_fajita_4_19 == 'true' }}
         with:
-          name: OrangeFox-${{ matrix.device }}-kernel-4.19-${{ github.sha }}
-          path: build-output/${{ matrix.device }}/4.19/
+          name: OrangeFox-fajita-kernel-4.19-${{ github.sha }}
+          path: build-output/fajita/4.19/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.compile.outputs.ok_enchilada_4_9 == 'true' }}
+        with:
+          name: OrangeFox-enchilada-kernel-4.9-${{ github.sha }}
+          path: build-output/enchilada/4.9/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.compile.outputs.ok_enchilada_4_19 == 'true' }}
+        with:
+          name: OrangeFox-enchilada-kernel-4.19-${{ github.sha }}
+          path: build-output/enchilada/4.19/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-logs-${{ matrix.device }}
+          name: build-logs
           path: |
-            sync-${{ matrix.device }}.log
-            build-${{ matrix.device }}-*.log
+            sync-sources.log
+            build-*.log
           if-no-files-found: ignore
           retention-days: 7
