@@ -6,7 +6,7 @@ import zlib
 
 directory = pathlib.Path(sys.argv[1])
 expected = sys.argv[2]
-images = list(directory.glob("*.img"))
+images = [directory / sys.argv[4]] if len(sys.argv) == 5 and sys.argv[3] == "--only" else list(directory.glob("*.img"))
 assert images, f"No images in {directory}"
 for path in images:
     b = path.read_bytes()

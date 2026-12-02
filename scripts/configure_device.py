@@ -3,6 +3,8 @@ import pathlib
 import sys
 import shutil
 import hashlib
+import os
+unified = os.environ.get("ORANGEFOX_UNIFIED") == "1"
 
 root = pathlib.Path(sys.argv[1])
 device = sys.argv[2]
@@ -18,7 +20,7 @@ shutil.copyfile(source, root / "prebuilt/Image.gz-dtb")
 # Only the selected kernel belongs in the materialized tree.
 for candidate in (root / "prebuilt").glob("Image-*.gz-dtb"):
     candidate.unlink()
-if kernel == "4.9":
+if kernel == "4.9" and not unified:
     fstab = root / "recovery/root/system/etc/recovery.fstab"
     fstab.write_text(fstab.read_text().replace("fileencryption=aes-256-xts:aes-256-cts:v2,fsverity,quota", "fileencryption=ice:aes-256-cts,quota,reservedsize=512M"), encoding="utf8", newline="\n")
 # Both kernels are sourced from the OP6 series SDM845 family; physical test required.
@@ -39,7 +41,19 @@ for path in root.rglob("*"):
             text = text.replace("TARGET_SCREEN_HEIGHT := 2280", "TARGET_SCREEN_HEIGHT := 2340")
     if path.name == "vendorsetup.sh":
         aliases = "enchilada, OnePlus6, oneplus 6, A6000, A6003" if device == "enchilada" else "fajita, OnePlus6T, oneplus 6t, A6010, A6013"
+        if unified:
+            aliases = "enchilada, fajita, OnePlus6, OnePlus6T, A6000, A6003, A6010, A6013, OP6xT"
+            text = text.replace("export FOX_VANILLA_BUILD=1", "export FOX_VANILLA_BUILD=0\nexport OF_DONT_PATCH_ON_FRESH_INSTALLATION=1")
+            text = text.replace("OF_SUPPORT_ALL_BLOCK_OTA_UPDATES=0", "OF_SUPPORT_ALL_BLOCK_OTA_UPDATES=1")
+            text = text.replace("OF_PATCH_AVB20=1", "OF_PATCH_AVB20=0")
         text = "\n".join(f'export {line.split("=")[0].split()[-1]}="{aliases}"' if line.startswith(("export TARGET_DEVICE_ALT=", "export FOX_TARGET_DEVICES=")) else line for line in text.splitlines()) + "\n"
     path.write_text(text, "utf8", newline="\n")
 if device == "enchilada":
     (root / "ofox_fajita.mk").rename(root / "ofox_enchilada.mk")
+
+if unified:
+    scripts = pathlib.Path(__file__).parent
+    for source_name, target_name in [("unified-runatboot.sh", "runatboot.sh"), ("unified-fstab.sh", "op6xt-fstab.sh")]:
+        target = root / "recovery/root/system/bin" / target_name
+        shutil.copyfile(scripts / source_name, target)
+        target.chmod(0o755)

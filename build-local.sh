@@ -46,6 +46,10 @@ rm -f "$dest/ofox_enchilada.mk" "$dest/prebuilt/Image.gz-dtb"
 # Do not sync phone diagnostics or boot backups to the source checkout.
 (cd "$tree"; git ls-files -z -- Android.bp Android.mk AndroidProducts.mk BoardConfig.mk device.mk ofox_fajita.mk vendorsetup.sh system.prop bootctrl gpt-utils prebuilt recovery | tar --null -T - -cf -) | (cd "$dest"; tar -xf -)
 python3 "$tree/scripts/configure_device.py" "$dest" "$device" "$kernel"
+if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
+  python3 "$tree/scripts/prepare_unified.py" "$root"
+  bash -c 'source "$1"; test "$FOX_VANILLA_BUILD:$OF_SUPPORT_ALL_BLOCK_OTA_UPDATES:$OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES:$OF_DONT_PATCH_ON_FRESH_INSTALLATION" = "0:1:1:1"' _ "$dest/vendorsetup.sh"
+fi
 cd "$root"
 export FOX_BUILD_DEVICE="$device"
 # Reuse intermediate outputs for the same product in CI.

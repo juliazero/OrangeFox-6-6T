@@ -2,16 +2,6 @@ name: Build OrangeFox OP6 series
 on:
   workflow_dispatch:
     inputs:
-      device:
-        description: Device to build
-        type: choice
-        default: both
-        options: [both, fajita, enchilada]
-      kernel:
-        description: Kernel to build
-        type: choice
-        default: both
-        options: [both, "4.9", "4.19"]
       static_analysis:
         description: Run optional clang-tidy analysis
         type: boolean
@@ -29,9 +19,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     env:
-      DEVICE_SELECTION: ${{ inputs.device || 'both' }}
-      KERNEL_SELECTION: ${{ inputs.kernel || 'both' }}
-      ORANGEFOX_INCREMENTAL: '1'
+      ORANGEFOX_UNIFIED: '1'
+      ORANGEFOX_INCREMENTAL: '0'
       ORANGEFOX_JOBS: '4'
       ORANGEFOX_CI_SKIP_TIDY: ${{ inputs.static_analysis && 'false' || 'true' }}
       WITH_TIDY: 'false'
@@ -91,14 +80,18 @@ jobs:
       - name: Configure optional static analysis
         if: ${{ !inputs.static_analysis }}
         run: python3 scripts/prepare_ci.py "$HOME/fox_12.1"
-      - name: Build requested kernel variants
+      - name: Build unified recovery and package both kernels
         id: compile
         run: |
           set -o pipefail
           bash scripts/monitor-build.sh "$HOME/fox_12.1" > >(tee runner-diagnostics.log) 2>&1 &
           monitor=$!
           trap 'kill "$monitor" 2>/dev/null || true' EXIT
-          bash scripts/build-selected.sh "$HOME/fox_12.1" "$DEVICE_SELECTION" "$KERNEL_SELECTION"
+          bash build-local.sh "$HOME/fox_12.1" fajita 4.9 2>&1 | tee build-OP6xT.log
+          python3 scripts/package_unified.py build-output/fajita/4.9 prebuilt build-output/OP6xT
+          python3 scripts/verify_images.py build-output/OP6xT 4.9 --only OrangeFox-OP6xT-4.9.img
+          python3 scripts/verify_images.py build-output/OP6xT 4.19 --only OrangeFox-OP6xT-4.19.img
+          echo "ok_unified=true" >> "$GITHUB_OUTPUT"
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats || true
@@ -120,31 +113,10 @@ jobs:
           done
           df -h
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.compile.outputs.ok_fajita_4_9 == 'true' }}
+        if: ${{ always() && steps.compile.outputs.ok_unified == 'true' }}
         with:
-          name: OrangeFox-fajita-kernel-4.9-${{ github.sha }}
-          path: build-output/fajita/4.9/
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.compile.outputs.ok_fajita_4_19 == 'true' }}
-        with:
-          name: OrangeFox-fajita-kernel-4.19-${{ github.sha }}
-          path: build-output/fajita/4.19/
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.compile.outputs.ok_enchilada_4_9 == 'true' }}
-        with:
-          name: OrangeFox-enchilada-kernel-4.9-${{ github.sha }}
-          path: build-output/enchilada/4.9/
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.compile.outputs.ok_enchilada_4_19 == 'true' }}
-        with:
-          name: OrangeFox-enchilada-kernel-4.19-${{ github.sha }}
-          path: build-output/enchilada/4.19/
+          name: OrangeFox-OP6xT-${{ github.sha }}
+          path: build-output/OP6xT/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
