@@ -1,6 +1,17 @@
 name: Build OrangeFox OP6 series
 on:
   workflow_dispatch:
+    inputs:
+      device:
+        description: Device to build
+        type: choice
+        default: both
+        options: [both, fajita, enchilada]
+      kernel:
+        description: Kernel to build
+        type: choice
+        default: both
+        options: [both, "4.9", "4.19"]
   push:
     branches: [android-12.1, main]
     paths-ignore: ['**.md']
@@ -8,16 +19,25 @@ permissions:
   contents: read
 concurrency:
   group: orangefox-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        device: [fajita, enchilada]
-        kernel: ["4.9", "4.19"]
+        device: ${{ fromJSON(inputs.device == 'fajita' && '["fajita"]' || inputs.device == 'enchilada' && '["enchilada"]' || '["fajita","enchilada"]') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 350
+    env:
+      DEVICE: ${{ matrix.device }}
+      KERNEL_SELECTION: ${{ inputs.kernel || 'both' }}
+      USE_CCACHE: '1'
+      CCACHE_EXEC: /usr/bin/ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      GIT_TERMINAL_PROMPT: '0'
+      REPO_NO_INTERACTIVE: '1'
+      USE_SSH: '0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,64 +60,94 @@ jobs:
           git config --global user.email orangefox-ci@users.noreply.github.com
           git config --global advice.detachedHead false
           git config --global http.version HTTP/1.1
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        id: compiler-cache
+        with:
+          path: .ccache
+          key: ccache-v1-ubuntu22-fox12.1-${{ matrix.device }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-v1-ubuntu22-fox12.1-${{ matrix.device }}-
+            ccache-v1-ubuntu22-fox12.1-
+      - name: Configure compiler cache
+        run: |
+          mkdir -p "$CCACHE_DIR"
+          ccache --max-size 2G
+          ccache --zero-stats
+          ccache --show-config
       - name: Check source inputs
         run: |
           bash -n build-local.sh
-          python3 -m py_compile scripts/configure_device.py
+          python3 -m py_compile scripts/*.py
           sha256sum -c kernels.sha256
           git diff --check
-      - name: Sync and compile
-        env:
-          GIT_TERMINAL_PROMPT: '0'
-          REPO_NO_INTERACTIVE: '1'
-          USE_SSH: '0'
-          DEVICE: ${{ matrix.device }}
-          KERNEL: ${{ matrix.kernel }}
+      - name: Sync sources once
         run: |
           set -o pipefail
-          bash build-local.sh "$HOME/fox_12.1" "$DEVICE" "$KERNEL" 2>&1 | tee "build-$DEVICE-$KERNEL.log"
+          bash build-local.sh "$HOME/fox_12.1" "$DEVICE" 4.19 --sync-only 2>&1 | tee "sync-$DEVICE.log"
+      - name: Build requested kernel variants
+        id: compile
+        run: |
+          set -o pipefail
+          result=0
+          for kernel in 4.9 4.19; do
+            if [[ "$KERNEL_SELECTION" != both && "$KERNEL_SELECTION" != "$kernel" ]]; then
+              continue
+            fi
+            log="build-$DEVICE-$kernel.log"
+            if bash build-local.sh "$HOME/fox_12.1" "$DEVICE" "$kernel" 2>&1 | tee "$log" &&
+               python3 scripts/verify_images.py "build-output/$DEVICE/$kernel" "$kernel" 2>&1 | tee -a "$log"; then
+              echo "ok_${kernel/./_}=true" >> "$GITHUB_OUTPUT"
+            else
+              result=1
+              echo "::error::Build failed for $DEVICE kernel $kernel"
+            fi
+            # Keep source tree and compiler cache, but release per-variant output space.
+            rm -rf "$HOME/fox_12.1/out-$DEVICE-$kernel"
+            df -h "$HOME/fox_12.1"
+            ccache --show-stats
+          done
+          exit "$result"
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats || true
+      - name: Save compiler cache
+        if: ${{ always() && steps.compiler-cache.outcome == 'success' && steps.compile.outcome != 'skipped' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
       - name: Summarize failure
         if: failure()
-        env:
-          DEVICE: ${{ matrix.device }}
-          KERNEL: ${{ matrix.kernel }}
         run: |
-          log="build-$DEVICE-$KERNEL.log"
-          if [[ -f "$log" ]]; then
-            tail -80 "$log"
-            echo '### Build failure (last 80 lines)' >> "$GITHUB_STEP_SUMMARY"
-            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          for log in sync-"$DEVICE".log build-"$DEVICE"-*.log; do
+            [[ -f "$log" ]] || continue
+            echo "### $log (last 80 lines)" >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~text' >> "$GITHUB_STEP_SUMMARY"
             tail -80 "$log" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-          fi
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          done
           df -h
-      - name: Verify boot image
-        env:
-          DEVICE: ${{ matrix.device }}
-          KERNEL: ${{ matrix.kernel }}
-        run: |
-          python3 - <<'PY'
-          import pathlib, struct, os
-          imgs = list((pathlib.Path('build-output') / os.environ['DEVICE'] / os.environ['KERNEL']).glob('*.img'))
-          assert imgs
-          for p in imgs:
-              b = p.read_bytes()
-              assert b[:8] == b'ANDROID!', p
-              assert len(b) <= 64 * 1024 * 1024, p
-              assert struct.unpack_from('<I', b, 40)[0] == 1, p
-              print(p, len(b))
-          PY
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: ${{ always() && steps.compile.outputs.ok_4_9 == 'true' }}
         with:
-          name: OrangeFox-${{ matrix.device }}-kernel-${{ matrix.kernel }}-${{ github.sha }}
-          path: build-output/${{ matrix.device }}/${{ matrix.kernel }}/
+          name: OrangeFox-${{ matrix.device }}-kernel-4.9-${{ github.sha }}
+          path: build-output/${{ matrix.device }}/4.9/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.compile.outputs.ok_4_19 == 'true' }}
+        with:
+          name: OrangeFox-${{ matrix.device }}-kernel-4.19-${{ github.sha }}
+          path: build-output/${{ matrix.device }}/4.19/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-log-${{ matrix.device }}-${{ matrix.kernel }}
-          path: build-${{ matrix.device }}-${{ matrix.kernel }}.log
+          name: build-logs-${{ matrix.device }}
+          path: |
+            sync-${{ matrix.device }}.log
+            build-${{ matrix.device }}-*.log
           if-no-files-found: ignore
           retention-days: 7

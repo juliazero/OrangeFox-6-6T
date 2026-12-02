@@ -13,3 +13,10 @@ Four independent builds use the same source tree.
 - Use separate source checkout/output for each kernel or clean the Android build output when switching.
 - Never cross-flash boot or DTBO. No phone diagnostics or boot backups are included.
 - Review licensing and corresponding kernel source availability before distributing binaries.
+
+## CI efficiency
+Each device job syncs once and compiles the selected kernel variants sequentially,
+with independent output directories. A 2 GB ccache per device is restored/saved
+between runs and reused for both kernels. Only verified images are uploaded.
+Manual dispatch supports individual devices/kernels. Full Android source checkout
+is not cached across runs; GitHub's default cache quota is shared per repository.

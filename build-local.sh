@@ -24,7 +24,7 @@ if [[ ! -d "$syncdir/.git" ]]; then
   git clone --depth 1 https://gitlab.com/OrangeFox/sync.git "$syncdir"
   git -C "$syncdir" rev-parse HEAD
 fi
-if [[ ! -f "$root/build/envsetup.sh" || ! -d "$root/vendor/recovery/.git" ]]; then
+if [[ ! -f "$root/.orangefox-sync-ok" || ! -f "$root/build/envsetup.sh" || ! -d "$root/vendor/recovery/.git" || ! -d "$root/bootable/recovery/.git" ]]; then
   stage=sync-source
   # The upstream helper uses all CPUs for parallel downloads and aborts
   # immediately on transient fetch errors. Limit concurrency and retry
@@ -35,7 +35,9 @@ if [[ ! -f "$root/build/envsetup.sh" || ! -d "$root/vendor/recovery/.git" ]]; th
   test -f "$root/build/envsetup.sh"
   test -d "$root/vendor/recovery/.git"
   test -d "$root/bootable/recovery/.git"
+  touch "$root/.orangefox-sync-ok"
 fi
+if [[ "${4:-}" == --sync-only ]]; then exit 0; fi
 stage=configure-device
 dest="$root/device/oneplus/$device"
 mkdir -p "$dest"
@@ -46,6 +48,8 @@ rm -f "$dest/ofox_enchilada.mk" "$dest/prebuilt/Image.gz-dtb"
 python3 "$tree/scripts/configure_device.py" "$dest" "$device" "$kernel"
 cd "$root"
 export FOX_BUILD_DEVICE="$device"
+# Keep generated images isolated; compiler objects are shared via ccache.
+export OUT_DIR="$root/out-$device-$kernel"
 stage=envsetup
 source build/envsetup.sh
 source "device/oneplus/$device/vendorsetup.sh"
@@ -56,6 +60,6 @@ mka bootimage
 stage=collect
 output="$tree/build-output/$device/$kernel"
 mkdir -p "$output"
-find "out/target/product/$device" -maxdepth 1 -type f \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' -o -name 'boot.img' \) -exec cp -v {} "$output/" \;
+find "$OUT_DIR/target/product/$device" -maxdepth 1 -type f \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' -o -name 'boot.img' \) -exec cp -v {} "$output/" \;
 test -s "$output/boot.img" || find "$output" -name 'OrangeFox*.img' | grep -q .
 (cd "$output"; find . -maxdepth 1 -type f \( -name "*.img" -o -name "*.zip" \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
