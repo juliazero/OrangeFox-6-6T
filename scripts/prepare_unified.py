@@ -117,8 +117,8 @@ replace("gui/pages.cpp", """tw_y_offset = TW_Y_OFFSET;
 replace("data.cpp", """int of_status_placement = (atoi(OF_STATUS_H) / 2) - 28;
   int of_center_y = atoi(OF_SCREEN_H) / 2;""", """const bool op6 = TWFunc::Fox_Property_Get("orangefox.op6xt.device") == "enchilada";
   const char* op6xt_screen = op6 ? "2280" : "2340";
-  const char* op6xt_status = op6 ? "112" : "92";
-  int of_status_placement = op6 ? 22 : 12;
+  const char* op6xt_status = op6 ? "172" : "152";
+  int of_status_placement = op6 ? 108 : 88;
   int of_center_y = atoi(op6xt_screen) / 2;""")
 replace("data.cpp", """mConst.SetValue(OF_SCREEN_H_S, OF_SCREEN_H);""", """mConst.SetValue(OF_SCREEN_H_S, op6xt_screen);""")
 replace("data.cpp", """mData.SetValue(OF_SCREEN_NAV_H_S, OF_SCREEN_H);""", """mData.SetValue(OF_SCREEN_NAV_H_S, op6xt_screen);""")
@@ -159,8 +159,8 @@ theme = root / "gui/theme/portrait_hdpi"
 style = theme / "themes/style.xml"
 dark = theme / "themes/styles/Dark.xml"
 style.write_bytes(dark.read_bytes())
-# Reserve only the physical cutout and a small margin. Clock/battery stay
-# in the shoulders; main content moves up by 56 theme pixels on both phones.
+# Place the entire status row below the physical cutout (100/80 px).
+# Keep zero global offsets so the console gesture starts at the top edge.
 # Old center-clock preferences migrate to the normal left-clock default.
 data = root / "data.cpp"
 text = data.read_text()
@@ -186,8 +186,6 @@ if center_count == 4:
     xml = re.sub(pattern, remove_center, xml)
     assert '<condition var1="center_clock" var2="1"/>' not in xml
     xml = xml.replace("\t\t\t<!-- Center clock battery styles -->\n", "")
-    xml = xml.replace('<placement x="%center_x%" y="%status_info_y%" placement="5"/>',
-                      '<placement x="%center_x%" y="%status_h%" placement="5"/>', 1)
     status.write_text(xml, newline="\n")
 elif center_count != 0:
     raise SystemExit("Unexpected center clock objects")
@@ -210,6 +208,17 @@ if center in page:
     custom.write_text(xml[:start] + page + xml[end:], newline="\n")
 elif "status_clock_center" in page:
     raise SystemExit("Unexpected clock position list")
+# The top-edge hit region includes the notch shoulders AND the status
+# row. Shorten the downward travel threshold for this gesture only.
+replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
+        """<placement x="0" y="0" w="%screen_w%" h="%status_h%"/>
+\t\t\t\t<fill color="#00000000"/>
+\t\t\t\t<settings side="3" sense="300" />
+\t\t\t\t<action function="overlay">console</action>""",
+        """<placement x="0" y="0" w="%screen_w%" h="%status_h%"/>
+\t\t\t\t<fill color="#00000000"/>
+\t\t\t\t<settings side="3" sense="120" />
+\t\t\t\t<action function="overlay">console</action>""")
 # Pie is the default battery style; persisted user choices remain intact.
 replace("gui/theme/portrait_hdpi/resources/vars.xml",
         '<variable name="style_battery" value="2" persist="1"/>',
