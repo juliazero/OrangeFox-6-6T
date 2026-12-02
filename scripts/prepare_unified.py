@@ -381,9 +381,7 @@ replace("partition.cpp", 'if (Mount_Read_Only)\n\t\tflags |= MS_RDONLY;\n\telse\
 # undefined /persist filesystem mount (raw persist_image backup stays intact).
 replace("data.cpp", 'if (PartitionManager.Mount_By_Path("/persist", false))',
         'if (PartitionManager.Find_Partition_By_Path("/persist") != nullptr &&\n      PartitionManager.Mount_By_Path("/persist", false))')
-# Reject normal dynamic OTAs on static layouts and check target capacities
-# before the first payload operation. Real retrofit conversion OTAs containing
-# split super images (without logical groups) retain their normal path.
+# Check target capacities before the first payload operation.
 ue = root.parent.parent / "system/update_engine/payload_consumer/delta_performer.cc"
 text = ue.read_text()
 old = "#include <linux/fs.h>\n"
@@ -399,11 +397,8 @@ if new not in text:
     if text.count(old) != 1:
         raise SystemExit("Unexpected update_engine includes")
     text = text.replace(old, new, 1)
-old = "bool DeltaPerformer::ParseManifestPartitions(ErrorCode* error) {\n"
-new = old + """#ifdef __ANDROID__
-  const bool op6xt_recovery =
-      !android::base::GetProperty("orangefox.op6xt.device", "").empty();
-  if (op6xt_recovery &&
+# Remove the earlier pre-migration guard from a reused source checkout.
+previous_guard = """  if (op6xt_recovery &&
       !manifest_.dynamic_partition_metadata().groups().empty() &&
       !boot_control_->GetDynamicPartitionControl()
            ->GetDynamicPartitionsFeatureFlag().IsEnabled()) {
@@ -412,6 +407,12 @@ new = old + """#ifdef __ANDROID__
     *error = ErrorCode::kInstallDeviceOpenError;
     return false;
   }
+"""
+text = text.replace(previous_guard, "")
+old = "bool DeltaPerformer::ParseManifestPartitions(ErrorCode* error) {\n"
+new = old + """#ifdef __ANDROID__
+  const bool op6xt_recovery =
+      !android::base::GetProperty("orangefox.op6xt.device", "").empty();
 #endif
 """
 if new not in text:
@@ -453,4 +454,6 @@ if new not in text:
         raise SystemExit("Unexpected update_engine partition validation")
     text = text.replace(old, new, 1)
 ue.write_text(text, newline="\n")
+from prepare_retrofit import apply as apply_retrofit
+apply_retrofit(root.parent.parent)
 print("Unified recovery source patches applied.")
