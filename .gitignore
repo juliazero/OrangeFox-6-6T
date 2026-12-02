@@ -1,3 +1,5 @@
 /diagnostics/
 /build-output/
 /build.log
+/build-*.log
+__pycache__/

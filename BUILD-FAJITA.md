@@ -5,3 +5,14 @@ Changes: use stock 4.19 kernel/DTB, gzip ramdisk, current ROM FBE v2 userdata fl
 Build on a non-root Linux host with Android build dependencies and repo:
 `bash build-local.sh /absolute/path/fox_12.1`
 Uncompiled and untested. Do not flash both slots; test image first. Current recovery may not decrypt Android 17 despite matching FBE flags. Full build source and kernel source should accompany public distribution. diagnostics/ is intentionally excluded.
+
+## Device variants and GitHub Actions
+The workflow compiles separate fajita and enchilada outputs. The shared kernel
+comes from the OP6 series LineageOS kernel repository:
+https://github.com/edwinMoq/android_kernel_oneplus_sdm845/tree/2f73795de38ea74e353f8d5e80f2440f3cbb54ff
+The common SDM845 device configuration uses Image.gz-dtb and separate DTBO.
+The extracted kernel/DTB is verified on fajita only; enchilada compatibility
+is experimental. The generator changes device identifiers, model, UI offsets
+and installer allowlist. It must not be used to cross-flash boot images.
+Run locally: bash build-local.sh /absolute/path/fox_12.1 enchilada
+Both builds are untested. Do not publish or flash before reviewing the artifacts.

@@ -5,6 +5,8 @@ if [[ "$(uname -s)" != Linux || "$(id -u)" == 0 ]]; then
 fi
 tree="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${1:-$HOME/fox_12.1}"
+device="${2:-fajita}"
+case "$device" in fajita|enchilada) ;; *) echo "Invalid device: $device" >&2; exit 1;; esac
 mkdir -p "$root"
 root="$(realpath "$root")"
 if [[ $(df -Pk "$root" | awk 'NR==2 {print $4}') -lt 60000000 && ! -d "$root/.repo" ]]; then
@@ -18,17 +20,19 @@ fi
 if [[ ! -f "$root/build/envsetup.sh" || ! -d "$root/vendor/recovery/.git" ]]; then
   (cd "$syncdir"; bash orangefox_sync.sh --branch 12.1 --path "$root")
 fi
-dest="$root/device/oneplus/fajita"
+dest="$root/device/oneplus/$device"
 mkdir -p "$dest"
 # Do not sync phone diagnostics or boot backups to the source checkout.
-(cd "$tree"; git ls-files -z | tar --null -T - -cf -) | (cd "$dest"; tar -xf -)
+(cd "$tree"; git ls-files -z -- Android.bp Android.mk AndroidProducts.mk BoardConfig.mk device.mk ofox_fajita.mk vendorsetup.sh system.prop bootctrl gpt-utils prebuilt recovery | tar --null -T - -cf -) | (cd "$dest"; tar -xf -)
+python3 "$tree/scripts/configure_device.py" "$dest" "$device"
 cd "$root"
-export FOX_BUILD_DEVICE=fajita
+export FOX_BUILD_DEVICE="$device"
 source build/envsetup.sh
-source device/oneplus/fajita/vendorsetup.sh
-lunch ofox_fajita-eng
-mka bootimage 2>&1 | tee "$tree/build.log"
-mkdir -p "$tree/build-output"
-find out/target/product/fajita -maxdepth 1 -type f \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' -o -name 'boot.img' \) -exec cp -v {} "$tree/build-output/" \;
-test -s "$tree/build-output/boot.img" || find "$tree/build-output" -name 'OrangeFox*.img' | grep -q .
-(cd "$tree/build-output"; sha256sum ./*.img ./*.zip 2>/dev/null > SHA256SUMS || sha256sum ./*.img > SHA256SUMS)
+source "device/oneplus/$device/vendorsetup.sh"
+lunch "ofox_${device}-eng"
+mka bootimage 2>&1 | tee "$tree/build-$device.log"
+output="$tree/build-output/$device"
+mkdir -p "$output"
+find "out/target/product/$device" -maxdepth 1 -type f \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' -o -name 'boot.img' \) -exec cp -v {} "$output/" \;
+test -s "$output/boot.img" || find "$output" -name 'OrangeFox*.img' | grep -q .
+(cd "$output"; find . -maxdepth 1 -type f \( -name "*.img" -o -name "*.zip" \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
