@@ -18,7 +18,7 @@
         dd bs=1048576 if="$target$slot" of=boot.img || abort "Cannot read boot$slot"
         "$tool" unpack -h boot.img || abort "Cannot unpack boot$slot"
         [ -s kernel ] || abort "Missing kernel in boot$slot"
-        version=$(strings kernel | grep -m1 '^Linux version 4\.\(9\|19\)\.' || true)
+        version=$(LC_ALL=C strings kernel | grep -Em1 '^Linux version 4\.(9|19)\.[0-9]+' || true)
         [ -n "$version" ] || abort "Unsupported kernel in boot$slot"
         ui_print "- $version"
         "$tool" hexpatch kernel 77616E745F696E697472616D6673 736B69705F696E697472616D6673
