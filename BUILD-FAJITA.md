@@ -20,3 +20,5 @@ with independent output directories. A 2 GB ccache per device is restored/saved
 between runs and reused for both kernels. Only verified images are uploaded.
 Manual dispatch supports individual devices/kernels. Full Android source checkout
 is not cached across runs; GitHub's default cache quota is shared per repository.
+
+Vanilla configuration keeps A/B payload flashing support enabled and disables legacy all-block OTA support (upstream rejects the combination with VANILLA).

@@ -78,6 +78,7 @@ jobs:
       - name: Check source inputs
         run: |
           bash -n build-local.sh
+          bash -c 'source vendorsetup.sh; test "$FOX_VANILLA_BUILD:$OF_SUPPORT_ALL_BLOCK_OTA_UPDATES:$OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES" = "1:0:1"'
           python3 -m py_compile scripts/*.py
           sha256sum -c kernels.sha256
           git diff --check
