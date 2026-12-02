@@ -28,8 +28,12 @@ cleanup() {
 trap 'cleanup || true' EXIT
 mkdir "$work/system" "$work/vendor" || fail "cannot create mount directories"
 mount_ro() {
-  mount -t ext4 -o ro,noload "$1" "$2" ||
-    mount -t erofs -o ro "$1" "$2"
+  fs=$(blkid "$1" 2>/dev/null | sed -n 's/.*[[:space:]]TYPE="\([^"]*\)".*/\1/p' | head -n 1)
+  case "$fs" in
+    ext4) mount -t ext4 -o ro,noload "$1" "$2";;
+    erofs) mount -t erofs -o ro "$1" "$2";;
+    *) return 1;;
+  esac
 }
 mount_ro "$blocks/system$slot" "$work/system" || fail "system read-only mount failed"
 sys_mounted=1
