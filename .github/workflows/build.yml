@@ -12,6 +12,10 @@ on:
         type: choice
         default: both
         options: [both, "4.9", "4.19"]
+      static_analysis:
+        description: Run optional clang-tidy analysis
+        type: boolean
+        default: false
   push:
     branches: [android-12.1, main]
     paths-ignore: ['**.md']
@@ -27,6 +31,10 @@ jobs:
     env:
       DEVICE_SELECTION: ${{ inputs.device || 'both' }}
       KERNEL_SELECTION: ${{ inputs.kernel || 'both' }}
+      ORANGEFOX_INCREMENTAL: '1'
+      ORANGEFOX_JOBS: '4'
+      ORANGEFOX_CI_SKIP_TIDY: ${{ inputs.static_analysis && 'false' || 'true' }}
+      WITH_TIDY: 'false'
       USE_CCACHE: '1'
       CCACHE_EXEC: /usr/bin/ccache
       CCACHE_COMPILERCHECK: content
@@ -84,10 +92,16 @@ jobs:
         run: |
           set -o pipefail
           bash build-local.sh "$HOME/fox_12.1" fajita 4.9 --sync-only 2>&1 | tee sync-sources.log
+      - name: Configure optional static analysis
+        if: ${{ !inputs.static_analysis }}
+        run: python3 scripts/prepare_ci.py "$HOME/fox_12.1"
       - name: Build requested kernel variants
         id: compile
         run: |
           set -o pipefail
+          bash scripts/monitor-build.sh "$HOME/fox_12.1" > >(tee runner-diagnostics.log) 2>&1 &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
           bash scripts/build-selected.sh "$HOME/fox_12.1" "$DEVICE_SELECTION" "$KERNEL_SELECTION"
       - name: Compiler cache statistics
         if: always()
@@ -143,6 +157,7 @@ jobs:
           name: build-logs
           path: |
             sync-sources.log
+            runner-diagnostics.log
             build-*.log
           if-no-files-found: ignore
           retention-days: 7

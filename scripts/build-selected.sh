@@ -30,11 +30,16 @@ for device in fajita enchilada; do
     if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
       echo "ok_${device}_${kernel/./_}=true" >> "$GITHUB_OUTPUT"
     fi
-    rm -rf "$root/out-$device-$kernel"
+    if [[ "${ORANGEFOX_INCREMENTAL:-0}" != 1 ]]; then
+      rm -rf "$root/out-$device-$kernel"
+    fi
     df -h "$root"
     ccache --show-stats || true
   done
   # The source tree was absent before this script ran. Remove it so envsetup
   # cannot source two conflicting device-specific vendorsetup.sh files.
   rm -rf "$root/device/oneplus/$device"
+  if [[ "${ORANGEFOX_INCREMENTAL:-0}" == 1 ]]; then
+    rm -rf "$root/out-$device"
+  fi
 done

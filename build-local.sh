@@ -48,8 +48,17 @@ rm -f "$dest/ofox_enchilada.mk" "$dest/prebuilt/Image.gz-dtb"
 python3 "$tree/scripts/configure_device.py" "$dest" "$device" "$kernel"
 cd "$root"
 export FOX_BUILD_DEVICE="$device"
-# Keep generated images isolated; compiler objects are shared via ccache.
-export OUT_DIR="$root/out-$device-$kernel"
+# Reuse intermediate outputs for the same product in CI.
+if [[ "${ORANGEFOX_INCREMENTAL:-0}" == 1 ]]; then
+  export OUT_DIR="$root/out-$device"
+else
+  export OUT_DIR="$root/out-$device-$kernel"
+fi
+# Remove final artifacts only, never intermediate objects.
+product_dir="$OUT_DIR/target/product/$device"
+if [[ -d "$product_dir" ]]; then
+  find "$product_dir" -maxdepth 1 -type f \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' -o -name 'boot.img' \) -delete
+fi
 # Android's envsetup uses non-zero tests and optional commands as normal
 # control flow. Do not propagate our strict shell options or ERR trap into it.
 # Validate actual setup results and check lunch/build status explicitly.
@@ -77,7 +86,7 @@ if [[ "$rc" != 0 || "$TARGET_PRODUCT" != "ofox_${device}" ]]; then
   exit 1
 fi
 stage=compile
-mka bootimage
+mka -j"${ORANGEFOX_JOBS:-4}" bootimage
 rc=$?
 if [[ "$rc" != 0 ]]; then
   echo "Android build failed: rc=$rc" >&2

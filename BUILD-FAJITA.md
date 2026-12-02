@@ -16,10 +16,12 @@ Four independent builds use the same source tree.
 
 ## CI efficiency
 A single job syncs once and compiles fajita then enchilada, each 4.9 then 4.19,
-with independent output directories. The first failure stops the sequence.
+with shared intermediate output per device and separate final artifacts. The first failure stops the sequence.
 A shared 4 GB ccache under the Android source root is writable in the Soong
 sandbox and is restored/saved between runs. Only verified images are uploaded.
 Manual dispatch supports individual devices/kernels. Full Android source checkout
 is not cached across runs; GitHub's default cache quota is shared per repository.
 
 Vanilla configuration keeps A/B payload flashing support enabled and disables legacy all-block OTA support (upstream rejects the combination with VANILLA).
+
+CI defaults to four build workers and skips optional clang-tidy analysis (enable static_analysis in manual dispatch to retain upstream analysis). Resource diagnostics are emitted every minute. Normal compiler errors remain fatal.
