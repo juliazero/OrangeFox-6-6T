@@ -178,10 +178,80 @@ replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
 \t\t\t\t<fill color="#00000000"/>
 \t\t\t\t<settings side="3" sense="120" />
 \t\t\t\t<action function="overlay">console</action>""")
-# Retain upstream input scheduling after the 60 Hz experiment regressed
-# rendering performance. Keep only the independent initialization fix.
+# Keep the normal OrangeFox frame rate, but never let continuous input
+# defer drag dispatch and rendering for half a second.
 replace("gui/gui.cpp", "input_event ev;\n\tint ret = ev_get(&ev, timeout_ms);",
         "input_event ev{};\n\tint ret = ev_get(&ev, timeout_ms);")
+replace("gui/gui.cpp",
+        "bool got_event = input_handler.processInput(input_timeout_ms);",
+        "input_handler.processInput(input_timeout_ms);")
+replace("gui/gui.cpp",
+        """// This is really 2 or TW_FRAMERATE times per second
+\t\t// As long as we get events, increase the timeout so we can catch up with input
+\t\tlong timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);""",
+        """// Bound input draining to the normal frame interval.
+\t\tconst long timeout = 1000000000L / TW_FRAMERATE;""")
+replace("gui/gui.cpp", "if (diff.tv_sec || diff.tv_nsec > timeout)",
+        "if (diff.tv_sec || diff.tv_nsec >= timeout)")
+replace("gui/gui.cpp", "\t\tinput_timeout_ms = 0;\n\t} while (1);",
+        "\t\tinput_timeout_ms = static_cast<int>((timeout - diff.tv_nsec + 999999) / 1000000);\n\t} while (1);")
+# Idle waits must not delay touch-hold/repeat or background UI updates by 1s.
+replace("gui/gui.cpp", "idle_frames > 15 ? 1000 : 0",
+        "idle_frames > 15 ? 100 : 0")
+# Apply brightness in one operation; never publish intermediate values
+# (max * pct) to other UI objects during dragging.
+replace("gui/action.cpp",
+        """int GUIAction::setbrightness(std::string arg)
+{
+  return TWFunc::Set_Brightness(arg);
+}""",
+        """int GUIAction::setbrightness(std::string arg)
+{
+  if (arg == "op6xt_percent") {
+    const int pct = DataManager::GetIntValue("tw_brightness_pct");
+    const int max = DataManager::GetIntValue("tw_brightness_max");
+    if (pct < 10 || pct > 100 || max <= 0)
+      return -1;
+    const int brightness = static_cast<int>(static_cast<long long>(max) * pct / 100);
+    if (DataManager::GetIntValue("tw_brightness") == brightness)
+      return 0;
+    const int result = TWFunc::Set_Brightness(std::to_string(brightness));
+    if (result == 0)
+      DataManager::SetValue("tw_brightness", brightness);
+    return result;
+  }
+  return TWFunc::Set_Brightness(arg);
+}""")
+for file in ("gui/theme/portrait_hdpi/pages/anywhere.xml",
+             "gui/theme/portrait_hdpi/pages/settings.xml"):
+    replace(file,
+            """<action function="set">tw_brightness=%tw_brightness_max%</action>
+\t\t\t\t<action function="compute">tw_brightness*%tw_brightness_pct%</action>
+\t\t\t\t<action function="compute">tw_brightness/100</action>
+\t\t\t\t<action function="setbrightness">%tw_brightness%</action>""",
+            '<action function="setbrightness">op6xt_percent</action>')
+# Clamp externally supplied slider values and avoid fixed-size sprintf
+# output buffers. This addresses concrete memory-safety issues without
+# claiming they are the confirmed source of the Scudo abort.
+replace("gui/slidervalue.cpp",
+        """mLabel = NULL;
+\tConvertStrToColor("white", &mTextColor);""",
+        """mLabel = NULL;
+\tmFont = NULL;
+\tConvertStrToColor("white", &mTextColor);""")
+replace("gui/slidervalue.cpp",
+        """sprintf(mValueStr, "%d", mValue);
+\t\tint textW = measureText(mValueStr);
+\t\tgr_textEx_scaleW(mRenderX + (mRenderW/2 - textW/2), mSliderY+mSliderH, mValueStr,""",
+        """const std::string displayValue = std::to_string(mValue);
+\t\tint textW = measureText(displayValue);
+\t\tgr_textEx_scaleW(mRenderX + (mRenderW/2 - textW/2), mSliderY+mSliderH, displayValue.c_str(),""")
+replace("gui/slidervalue.cpp",
+        "int newVal = atoi(value.c_str());",
+        "int newVal = std::max(mMin, std::min(mMax, atoi(value.c_str())));")
+replace("gui/slidervalue.cpp",
+        "return float((value - mMin) * 100) / abs(mMax - mMin);",
+        "return mMax == mMin ? 0.0f : float((value - mMin) * 100) / abs(mMax - mMin);")
 # Console auto-follow must not mark the view dirty every frame. Only
 # follow new lines or explicitly opening the console. Render once via
 # PageManager, which draws the page and its overlays in the correct order.
