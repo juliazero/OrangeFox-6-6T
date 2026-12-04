@@ -39,8 +39,8 @@ replace("twrp.cpp", "// Load default values to set DataManager constants and han
         """// Reapply hardware identity after upstream unified codename selection.
     TWFunc::RunFoxScript("/system/bin/runatboot.sh", "");
     // Load default values to set DataManager constants and handle ifdefs""")
-replace("twrp.cpp", 'printf("=> Processing %s\\n", fstab_filename.c_str());',
-        """if (op6xt_dynamic) PartitionManager.Setup_Super_Devices();
+replace("twrp.cpp", '\tprintf("=> Processing %s\\n", fstab_filename.c_str());',
+        """    if (op6xt_dynamic) PartitionManager.Setup_Super_Devices();
     unlink("/tmp/op6xt-recovery.fstab");
     TWFunc::RunFoxScript("/system/bin/op6xt-fstab.sh", op6xt_dynamic ? "1" : "0");
     if (!TWFunc::Path_Exists("/tmp/op6xt-recovery.fstab")) {
@@ -49,6 +49,38 @@ replace("twrp.cpp", 'printf("=> Processing %s\\n", fstab_filename.c_str());',
     }
     fstab_filename = "/tmp/op6xt-recovery.fstab";
     printf("=> Processing %s\\n", fstab_filename.c_str());""")
+# libfs_mgr must consume the same generated runtime fstab as recovery.
+replace("../../system/core/fs_mgr/fs_mgr_fstab.cpp", """    if (access("/system/bin/recovery", F_OK) == 0) {
+        default_fstab_path = "/etc/recovery.fstab";
+""",
+        """    if (access("/system/bin/recovery", F_OK) == 0) {
+        // OP6xT: use the same validated runtime fstab as recovery's partition manager.
+        const char* runtime = "/tmp/op6xt-recovery.fstab";
+        if (!android::base::GetProperty("orangefox.op6xt.device", "").empty() &&
+            access(runtime, F_OK) == 0) {
+            Fstab generated;
+            if (!ReadFstabFromFile(runtime, &generated)) {
+                LERROR << "OP6xT: cannot read runtime fstab";
+                return false;
+            }
+            if (std::count_if(generated.begin(), generated.end(), [](const FstabEntry& entry) {
+                    return entry.mount_point == "/data";
+                }) != 1) {
+                LERROR << "OP6xT: ambiguous runtime userdata fstab";
+                return false;
+            }
+            // Preserve unrelated DT entries, but never let a duplicate DT entry
+            // override the imported ROM's filesystem/encryption flags.
+            fstab->erase(std::remove_if(fstab->begin(), fstab->end(), [&](const FstabEntry& dt) {
+                return std::any_of(generated.begin(), generated.end(), [&](const FstabEntry& entry) {
+                    return entry.mount_point == dt.mount_point;
+                });
+            }), fstab->end());
+            for (auto& entry : generated) fstab->emplace_back(std::move(entry));
+            return true;
+        }
+        default_fstab_path = "/etc/recovery.fstab";
+""")
 # Android 8.1 uses /vendor/manifest.xml, before the VINTF directory
 # layout introduced by later Android releases. Do not select the recovery
 # ramdisk's newer Keymaster merely because the installed manifest is older.
@@ -258,26 +290,9 @@ replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
 \t\t\t\t<fill color="#00000000"/>
 \t\t\t\t<settings side="3" sense="120" />
 \t\t\t\t<action function="overlay">console</action>""")
-# Restore the previously tested input scheduling; retain the independent
-# initialization fix. Undo the bounded polling experiment on reused trees.
+# Keep input events initialized and bound the active GUI to 30 Hz.
 replace("gui/gui.cpp", "input_event ev;\n\tint ret = ev_get(&ev, timeout_ms);",
         "input_event ev{};\n\tint ret = ev_get(&ev, timeout_ms);")
-p = root / "gui/gui.cpp"
-s = p.read_text(encoding="utf-8")
-for old, new in (
-    ("input_handler.processInput(input_timeout_ms); // get inputs but don't send drag notices",
-     "bool got_event = input_handler.processInput(input_timeout_ms); // get inputs but don't send drag notices"),
-    ("// Bound input draining to the normal frame interval.\n\t\tconst long timeout = 1000000000L / TW_FRAMERATE;",
-     "// This is really 2 or TW_FRAMERATE times per second\n\t\t// As long as we get events, increase the timeout so we can catch up with input\n\t\tlong timeout = got_event ? 500000000 : (1.0 / TW_FRAMERATE * 1000000000);"),
-    ("if (diff.tv_sec || diff.tv_nsec >= timeout)", "if (diff.tv_sec || diff.tv_nsec > timeout)"),
-    ("\t\tinput_timeout_ms = static_cast<int>((timeout - diff.tv_nsec + 999999) / 1000000);\n\t} while (1);", "\t\tinput_timeout_ms = 0;\n\t} while (1);"),
-    ("idle_frames > 15 ? 100 : 0", "idle_frames > 15 ? 1000 : 0"),
-):
-    if new not in s:
-        if s.count(old) != 1:
-            raise SystemExit(f"Unexpected GUI scheduling source: {old[:80]}")
-        s = s.replace(old, new, 1)
-p.write_text(s, newline="\n")
 # Apply brightness in one operation; never publish intermediate values
 # (max * pct) to other UI objects during dragging.
 replace("gui/action.cpp",
@@ -556,7 +571,8 @@ replace("partitionmanager.cpp", """\tstd::pair<string, string> res;
 \tif (twrpPart->Is_SlotSelect()) {""")
 # Route the built-in Flash Current OrangeFox action and other recovery
 # ramdisk replacement actions through the same safe installer as the ZIP.
-replace("twrpRepacker.cpp", "bool twrpRepacker::Repack_Image_And_Flash(const std::string& Target_Image, const struct Repack_Options_struct& Repack_Options) {",
+if 'bool twrpRepacker::Flash_Current_Twrp_For_Slots(' not in (root / "twrpRepacker.cpp").read_text():
+    replace("twrpRepacker.cpp", "bool twrpRepacker::Repack_Image_And_Flash(const std::string& Target_Image, const struct Repack_Options_struct& Repack_Options) {",
         """static std::string Op6xtShellQuote(const std::string& value) {
     std::string result = "'";
     for (char c : value) {
@@ -630,3 +646,11 @@ replace("twrpRepacker.cpp", "bool twrpRepacker::Flash_Current_Twrp() {",
 from prepare_retrofit import apply as apply_retrofit
 apply_retrofit(root.parent.parent)
 print("Unified recovery source patches applied.")
+
+# ORS parser takes the restore folder before the partition selection.
+replace("orscmd/orscmd.cpp", 'printf("  restore <SDCRBAEM> [backupname]\\n");',
+        'printf("  restore <backupname-or-path> [SDCRBAEM]\\n");')
+
+import subprocess
+subprocess.run([sys.executable, str(Path(__file__).with_name("prepare_ota_reflash.py")), str(root.parent.parent)], check=True)
+subprocess.run([sys.executable, str(Path(__file__).with_name("prepare_ota_fakepartitions.py")), str(root.parent.parent)], check=True)

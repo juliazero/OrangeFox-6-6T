@@ -1,0 +1,221 @@
+--- a/system/vold/KeyStorage.h
++++ b/system/vold/KeyStorage.h
+@@ -33,7 +33,10 @@
+ 
+     bool usesKeymaster() const { return secret.empty(); };
+ 
++    KeyAuthentication(const std::string& s, const std::string& t)
++        : secret{s}, legacy_gatekeeper_token{t} {}
+     const std::string secret;
++    const std::string legacy_gatekeeper_token;
+ };
+ 
+ extern const KeyAuthentication kEmptyAuthentication;
+--- a/system/vold/FsCrypt.h
++++ b/system/vold/FsCrypt.h
+@@ -32,6 +32,8 @@
+ 
+ std::vector<int> fscrypt_get_unlocked_users();
+ bool fscrypt_unlock_user_key(userid_t user_id, int serial, const std::string& secret);
++bool fscrypt_unlock_legacy_user_key(userid_t user_id, const std::string& secret_hex,
++                                   const std::string& gatekeeper_token);
+ bool fscrypt_lock_user_key(userid_t user_id);
+ 
+ bool fscrypt_prepare_user_storage(const std::string& volume_uuid, userid_t user_id, int serial,
+--- a/system/vold/FsCrypt.cpp
++++ b/system/vold/FsCrypt.cpp
+@@ -799,6 +799,17 @@
+     return true;
+ }
+ 
++// Authenticated recovery of existing Pie CE keys, after successful Gatekeeper verification.
++bool fscrypt_unlock_legacy_user_key(userid_t user_id, const std::string& secret_hex,
++                                   const std::string& gatekeeper_token) {
++    if (user_id != 0 || !fscrypt_is_native() || gatekeeper_token.empty() ||
++        android::base::GetProperty("orangefox.op6xt.crypto_profile", "") != "pie") return false;
++    std::string secret;
++    if (!parse_hex(secret_hex, &secret) || secret.size() != 64) return false;
++    return read_and_install_user_ce_key(user_id,
++        android::vold::KeyAuthentication(secret, gatekeeper_token));
++}
++
+ // TODO: rename to 'evict' for consistency
+ bool fscrypt_lock_user_key(userid_t user_id) {
+     LOG(DEBUG) << "fscrypt_lock_user_key " << user_id;
+--- a/system/vold/Decrypt.cpp
++++ b/system/vold/Decrypt.cpp
+@@ -883,9 +883,8 @@
+ 
+ extern "C" bool Decrypt_User(const userid_t user_id, const std::string& Password) {
+ 	printf("Attempting to decrypt user\n");
+-    uint8_t *auth_token;
+-    uint32_t auth_token_len;
+-    int ret;
++    std::string auth_token;
++    int ret = -1;
+ 
+     struct stat st;
+     if (user_id > 9999) {
+@@ -919,8 +918,6 @@
+ 		printf("Failed to read '%s'\n", filename.c_str());
+ 		return false;
+ 	}
+-    bool should_reenroll;
+-	bool request_reenroll = false;
+ 	android::sp<android::hardware::gatekeeper::V1_0::IGatekeeper> gk_device;
+ 	gk_device = ::android::hardware::gatekeeper::V1_0::IGatekeeper::getService();
+ 	if (gk_device == nullptr)
+@@ -934,35 +931,30 @@
+ 		gk_device->verify(user_id, 0 /* challange */,
+ 						  curPwdHandle,
+ 						  enteredPwd,
+-						  [&ret, &request_reenroll, &auth_token, &auth_token_len]
+-							(const android::hardware::gatekeeper::V1_0::GatekeeperResponse &rsp) {
+-								ret = static_cast<int>(rsp.code); // propagate errors
+-								if (rsp.code >= android::hardware::gatekeeper::V1_0::GatekeeperStatusCode::STATUS_OK) {
+-									auth_token = new uint8_t[rsp.data.size()];
+-									auth_token_len = rsp.data.size();
+-									memcpy(auth_token, rsp.data.data(), auth_token_len);
+-									request_reenroll = (rsp.code == android::hardware::gatekeeper::V1_0::GatekeeperStatusCode::STATUS_REENROLL);
+-									ret = 0; // all success states are reported as 0
+-								} else if (rsp.code == android::hardware::gatekeeper::V1_0::GatekeeperStatusCode::ERROR_RETRY_TIMEOUT && rsp.timeout > 0) {
+-									ret = rsp.timeout;
+-								}
+-							}
+-						 );
+-	if (!hwRet.isOk()) {
+-		return false;
+-	}
+-
+-	char token_hex[(auth_token_len*2)+1];
+-	token_hex[(auth_token_len*2)] = 0;
+-	uint32_t i;
+-	for (i=0;i<auth_token_len;i++) {
+-		sprintf(&token_hex[2*i], "%02X", auth_token[i]);
+-	}
+-	// The secret is "Android FBE credential hash" plus appended 0x00 to reach 128 bytes then append the user's password then feed that to sha512sum
+-	std::string secret = HashPassword(Password);
+-	if (!Decrypt_CE_storage(user_id, 0, secret)) {
+-		return false;
+-	}
++                          [&ret, &auth_token](const GatekeeperResponse& rsp) {
++                              using Status = android::hardware::gatekeeper::V1_0::GatekeeperStatusCode;
++                              ret = static_cast<int>(rsp.code);
++                              if (rsp.code == Status::STATUS_OK || rsp.code == Status::STATUS_REENROLL) {
++                                  if (rsp.data.size() == sizeof(hw_auth_token_t)) {
++                                      auth_token.assign(reinterpret_cast<const char*>(rsp.data.data()),
++                                                        rsp.data.size());
++                                      ret = 0;
++                                  } else {
++                                      ret = -1;
++                                  }
++                              }
++                          });
++    if (!hwRet.isOk() || ret != 0 || auth_token.size() != sizeof(hw_auth_token_t)) {
++        printf("OP6xT legacy: Gatekeeper verification rejected (status %d)\n", ret);
++        return false;
++    }
++    printf("OP6xT legacy: Gatekeeper verification succeeded\n");
++    std::string secret = HashPassword(Password);
++    if (android::base::GetProperty("orangefox.op6xt.crypto_profile", "") != "pie")
++        return Decrypt_CE_storage(user_id, 0, secret);
++    if (!fscrypt_unlock_legacy_user_key(user_id, secret, auth_token)) {
++        printf("OP6xT legacy: authenticated CE unlock failed\n");
++        return false;
++    }
++    printf("User %i Decrypted Successfully!\n", user_id);
+ 	return true;
+ }
+ }
+--- a/system/vold/KeyStorage.cpp
++++ b/system/vold/KeyStorage.cpp
+@@ -44,6 +44,10 @@
+ #include <android-base/unique_fd.h>
+ 
+ #include <cutils/properties.h>
++#include <hardware/hw_auth_token.h>
++#include <android/hardware/keymaster/4.0/IKeymasterDevice.h>
++#include <keymasterV4_0/authorization_set.h>
++#include <keymasterV4_0/keymaster_utils.h>
+ 
+ extern "C" {
+ 
+@@ -607,6 +611,68 @@
+     return true;
+ }
+ 
++// Pie legacy FBE uses a credential-derived application ID plus a real
++// Gatekeeper HAT. The existing KM4 TEE validates the HAT and AES-GCM tag.
++static bool retrieveLegacyGatekeeperKey(const std::string& dir, const KeyAuthentication& auth,
++                                        const std::string& secdiscardable_hash,
++                                        const std::string& encrypted, KeyBuffer* key) {
++    namespace legacy = android::hardware::keymaster::V4_0;
++    using legacy::support::blob2hidlVec;
++    if (android::base::GetProperty("orangefox.op6xt.crypto_profile", "") != "pie" ||
++        dir != "/data/misc/vold/user_keys/ce/0/current" ||
++        auth.legacy_gatekeeper_token.size() != sizeof(hw_auth_token_t) ||
++        auth.secret.size() != 64 || encrypted.size() != 64 + GCM_NONCE_BYTES + GCM_MAC_BYTES) {
++        return false;
++    }
++    std::string stretching, salt, blob;
++    if (!readFileToString(dir + "/stretching", &stretching) ||
++        stretching != "scrypt 15:3:1" ||
++        !readFileToString(dir + "/salt", &salt) || salt.size() != 16 ||
++        !readFileToString(dir + "/" + kFn_keymaster_key_blob, &blob) || blob.empty()) return false;
++    std::string stretched(64, '\0');
++    if (crypto_scrypt(reinterpret_cast<const uint8_t*>(auth.secret.data()), auth.secret.size(),
++                      reinterpret_cast<const uint8_t*>(salt.data()), salt.size(),
++                      1 << 15, 1 << 3, 1 << 1, reinterpret_cast<uint8_t*>(&stretched[0]),
++                      stretched.size()) != 0) return false;
++    std::string app_id = secdiscardable_hash + stretched;
++    const auto hat = legacy::support::hidlVec2AuthToken(blob2hidlVec(auth.legacy_gatekeeper_token));
++    auto device = legacy::IKeymasterDevice::getService("default");
++    if (!device) return false;
++    const auto params = legacy::AuthorizationSetBuilder()
++        .Authorization(legacy::TAG_BLOCK_MODE, legacy::BlockMode::GCM)
++        .Authorization(legacy::TAG_MAC_LENGTH, uint32_t(GCM_MAC_BYTES * 8))
++        .Authorization(legacy::TAG_PADDING, legacy::PaddingMode::NONE)
++        .Authorization(legacy::TAG_APPLICATION_ID, app_id.data(), app_id.size())
++        .Authorization(legacy::TAG_NONCE, encrypted.data(), GCM_NONCE_BYTES);
++    legacy::ErrorCode code = legacy::ErrorCode::UNKNOWN_ERROR;
++    uint64_t handle = 0;
++    auto begin = device->begin(legacy::KeyPurpose::DECRYPT, blob2hidlVec(blob),
++        params.hidl_data(), hat,
++        [&](legacy::ErrorCode error, const android::hardware::hidl_vec<legacy::KeyParameter>&,
++            uint64_t op) { code = error; handle = op; });
++    if (!begin.isOk() || code != legacy::ErrorCode::OK) {
++        LOG(ERROR) << "OP6xT legacy: authenticated KM4 begin failed: " << static_cast<int>(code);
++        return false;
++    }
++    code = legacy::ErrorCode::UNKNOWN_ERROR;
++    KeyBuffer output;
++    auto finish = device->finish(handle, {}, blob2hidlVec(encrypted.substr(GCM_NONCE_BYTES)),
++        {}, hat, {}, [&](legacy::ErrorCode error,
++        const android::hardware::hidl_vec<legacy::KeyParameter>&,
++        const android::hardware::hidl_vec<uint8_t>& plaintext) {
++            code = error;
++            if (error == legacy::ErrorCode::OK) output.assign(plaintext.begin(), plaintext.end());
++        });
++    if (!finish.isOk() || code != legacy::ErrorCode::OK || output.size() != 64) {
++        device->abort(handle);
++        LOG(ERROR) << "OP6xT legacy: authenticated KM4 finish failed: " << static_cast<int>(code);
++        return false;
++    }
++    *key = std::move(output);
++    LOG(INFO) << "OP6xT legacy: authenticated KM4 retrieval succeeded";
++    return true;
++}
++
+ bool retrieveKey(const std::string& dir, const KeyAuthentication& auth, KeyBuffer* key) {
+     LOG(INFO) << "Retrieving key from keymaster";
+     std::string version;
+@@ -620,6 +686,9 @@
+     std::string appId = generateAppId(auth, secdiscardable_hash);
+     std::string encryptedMessage;
+     if (!readFileToString(dir + "/" + kFn_encrypted_key, &encryptedMessage)) return false;
++    if (!auth.legacy_gatekeeper_token.empty()) {
++        return retrieveLegacyGatekeeperKey(dir, auth, secdiscardable_hash, encryptedMessage, key);
++    }
+     if (auth.usesKeymaster()) {
+         Keymaster keymaster;
+         if (!keymaster) return false;

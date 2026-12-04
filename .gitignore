@@ -5,3 +5,9 @@
 __pycache__/
 /.ccache/
 /sync-*.log
+
+# Local development helpers and hardware-only test fixtures
+/scripts/legacy-pie/build-candidate.sh
+/scripts/legacy-pie/build-candidate-ninja.sh
+/scripts/legacy-pie/launch-candidate.sh
+/scripts/legacy-pie/prepare-rw-test.py

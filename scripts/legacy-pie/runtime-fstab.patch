@@ -1,0 +1,34 @@
+--- a/system/core/fs_mgr/fs_mgr_fstab.cpp
++++ b/system/core/fs_mgr/fs_mgr_fstab.cpp
+@@ -833,6 +833,31 @@
+     std::string default_fstab_path;
+     // Use different fstab paths for normal boot and recovery boot, respectively
+     if (access("/system/bin/recovery", F_OK) == 0) {
++        // OP6xT: use the same validated runtime fstab as recovery's partition manager.
++        const char* runtime = "/tmp/op6xt-recovery.fstab";
++        if (!android::base::GetProperty("orangefox.op6xt.device", "").empty() &&
++            access(runtime, F_OK) == 0) {
++            Fstab generated;
++            if (!ReadFstabFromFile(runtime, &generated)) {
++                LERROR << "OP6xT: cannot read runtime fstab";
++                return false;
++            }
++            if (std::count_if(generated.begin(), generated.end(), [](const FstabEntry& entry) {
++                    return entry.mount_point == "/data";
++                }) != 1) {
++                LERROR << "OP6xT: ambiguous runtime userdata fstab";
++                return false;
++            }
++            // Preserve unrelated DT entries, but never let a duplicate DT entry
++            // override the imported ROM's filesystem/encryption flags.
++            fstab->erase(std::remove_if(fstab->begin(), fstab->end(), [&](const FstabEntry& dt) {
++                return std::any_of(generated.begin(), generated.end(), [&](const FstabEntry& entry) {
++                    return entry.mount_point == dt.mount_point;
++                });
++            }), fstab->end());
++            for (auto& entry : generated) fstab->emplace_back(std::move(entry));
++            return true;
++        }
+         default_fstab_path = "/etc/recovery.fstab";
+     } else {  // normal boot
+         default_fstab_path = GetFstabPath();

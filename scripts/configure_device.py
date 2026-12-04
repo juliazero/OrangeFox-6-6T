@@ -57,3 +57,16 @@ if unified:
         target = root / "recovery/root/system/bin" / target_name
         shutil.copyfile(scripts / source_name, target)
         target.chmod(0o755)
+
+    # Unified update_engine uses a manifest-driven backing file helper.
+    target = root / "recovery/root/system/bin/op6xt-ota-fakepartitions.sh"
+    shutil.copyfile(scripts / "legacy-pie/runtime/ota-fakepartitions.sh", target)
+    target.chmod(0o755)
+    # Keep upstream behavior for other hardware, but do not create zero-size
+    # backing images during early boot on fajita.
+    p = root / "recovery/root/system/bin/patchfakepartitions-service.sh"
+    s = p.read_text()
+    guard = '[ "$(getprop ro.boot.project_name)" != 18801 ] || exit 0\n'
+    if guard not in s:
+        i = s.index('\n') + 1
+        p.write_text(s[:i] + guard + s[i:], newline="\n")

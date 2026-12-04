@@ -49,11 +49,13 @@ if [ "$mode" = capture ]; then
     cp "$work/current.cpio.gz" "$recovery" || fail "cannot save capture"
     exit 0
 elif [ "$mode" = current ]; then
-    [ "$#" -eq 0 ] || fail "unexpected current arguments"
+    [ "$#" -le 1 ] || fail "unexpected current arguments"
+    selected=${1:-}
+    case "$selected" in ''|_a|_b|'_a _b'|'_b _a') ;; *) fail "invalid OTA slot selection";; esac
     capture_current || fail "recovery capture failed"
     recovery="$work/current.cpio.gz"
     mode=install
-    set -- "$backup"
+    set -- "$backup" "$selected"
 elif [ "$mode" = image ]; then
     [ "$#" -le 1 ] || fail "unexpected image arguments"
     mkdir "$work/input"
@@ -190,14 +192,19 @@ prepare)
     prepare "$1" "$2" || fail "boot preparation failed"
     ;;
 install)
-    [ "$#" -le 1 ] || fail "unexpected install arguments"
+    [ "$#" -le 2 ] || fail "unexpected install arguments"
     backup=${1:-}
+    selected=${2:-}
+    case "$selected" in ''|_a|_b|'_a _b'|'_b _a') ;; *) fail "invalid slot selection";; esac
     case "$(getprop ro.boot.project_name):$(getprop ro.boot.project_codename)" in
         17819:|17819:enchilada|:enchilada|18801:|18801:fajita|:fajita) ;;
         *) fail "unsupported or conflicting OnePlus identity";;
     esac
     case "$(getprop ro.boot.slot_suffix)" in _a) slots="_b _a";; _b) slots="_a _b";; *) fail "invalid active slot";; esac
-    # Complete preparation for both slots before changing any boot partition.
+    # An automatic OTA reflash only touches the slots whose boot image changed.
+    # Manual install retains the existing inactive-first, both-slot behavior.
+    case "$selected" in _a|_b) slots="$selected";; esac
+    # Complete preparation for every selected slot before changing any partition.
     for slot in $slots; do
         block="/dev/block/by-name/boot$slot"
         [ -b "$block" ] || fail "missing $block"

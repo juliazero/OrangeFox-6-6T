@@ -1,0 +1,70 @@
+--- a/system/vold/FsCrypt.cpp
++++ b/system/vold/FsCrypt.cpp
+@@ -208,7 +208,7 @@
+         LOG(INFO) << "Trying user CE key " << ce_key_path;
+         if (retrieveKey(ce_key_path, auth, ce_key)) {
+             LOG(DEBUG) << "Successfully retrieved key";
+-            fixate_user_ce_key(directory_path, ce_key_path, paths);
++            // Diagnostic: preserve installed ROM's CE key directories.
+             return true;
+         }
+     }
+@@ -317,6 +317,18 @@
+     if (!read_and_fixate_user_ce_key(user_id, auth, &ce_key)) return false;
+     EncryptionPolicy ce_policy;
+     if (!install_storage_key(DATA_MNT_POINT, options, ce_key, &ce_policy)) return false;
++    if (user_id != 0 || ce_policy.options.version != 1) return false;
++    android::base::unique_fd fd(open("/data/media/0", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
++    fscrypt_policy_v1 existing = {};
++    if (fd.get() < 0 || ioctl(fd.get(), FS_IOC_GET_ENCRYPTION_POLICY, &existing) != 0 ||
++        existing.version != FSCRYPT_POLICY_V1 ||
++        ce_policy.key_raw_ref != std::string(
++            reinterpret_cast<const char*>(existing.master_key_descriptor),
++            sizeof(existing.master_key_descriptor))) {
++        LOG(ERROR) << "OP6xT diagnostic: CE policy reference mismatch";
++        return false;
++    }
++    LOG(INFO) << "OP6xT diagnostic: CE policy reference matches";
+     s_ce_policies[user_id] = ce_policy;
+     LOG(INFO) << "Installed ce key for user " << user_id;
+     return true;
+@@ -488,7 +500,8 @@
+                                                         &user_policy);
+         LOG(INFO) << "OP6xT diagnostic: user 0 DE installation "
+                   << (user_installed ? "succeeded" : "failed");
+-        if (user_installed && options.version == 1) {
++        if (!user_installed || options.version != 1) return false;
++        {
+             android::base::unique_fd fd(open("/data/user_de/0", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+             fscrypt_policy_v1 existing = {};
+             const bool policy_matches = fd.get() >= 0 &&
+@@ -499,9 +512,13 @@
+                     sizeof(existing.master_key_descriptor));
+             LOG(INFO) << "OP6xT diagnostic: user 0 DE policy reference "
+                       << (policy_matches ? "matches" : "mismatch or unreadable");
+-        }
+-    }
+-    return false;  // stop before any on-disk writes or CE processing
++            if (!policy_matches) return false;
++        }
++        de_key_raw_ref = diagnostic_policy.key_raw_ref;
++        s_de_policies[0] = user_policy;
++        return true;
++    }
++    return false;
+ install:
+     if (!retrieveOrGenerateKey(device_key_path, device_key_temp, kEmptyAuthentication,
+                                makeGen(options), &device_key))
+@@ -546,6 +563,12 @@
+ 
+ bool fscrypt_init_user0() {
+     LOG(INFO) << "fscrypt_init_user0";
++    // Both existing DE keys and their references were already verified.
++    // No directory creation, policy changes, or key persistence.
++    if (s_de_policies.count(0) != 1) return false;
++    property_set("twrp.user.0.decrypt", "0");
++    property_set("twrp.all.users.decrypted", "false");
++    return true;
+     if (fscrypt_is_native()) {
+         if (!prepare_dir(user_key_dir, 0700, AID_ROOT, AID_ROOT)) return false;
+         if (!prepare_dir(user_key_dir + "/ce", 0700, AID_ROOT, AID_ROOT)) return false;

@@ -1,0 +1,62 @@
+--- a/system/vold/FsCrypt.cpp
++++ b/system/vold/FsCrypt.cpp
+@@ -34,6 +34,8 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <limits.h>
++#include <linux/fscrypt.h>
++#include <sys/ioctl.h>
+ #include <selinux/android.h>
+ #include <sys/mount.h>
+ #include <sys/stat.h>
+@@ -456,6 +456,50 @@
+     if (!get_data_file_encryption_options(&options)) return false;
+ 
+     KeyBuffer device_key;
++    // Diagnostic-only: test existing global DE authentication without migration,
++    // creating keys, installing policies, or writing to userdata.
++    const bool retrieved = retrieveKey(device_key_path, kEmptyAuthentication, &device_key);
++    LOG(INFO) << "OP6xT diagnostic: existing global DE retrieval "
++              << (retrieved ? "succeeded" : "failed");
++    if (!retrieved) return false;
++    EncryptionPolicy diagnostic_policy;
++    const bool installed = install_storage_key(DATA_MNT_POINT, options, device_key,
++                                               &diagnostic_policy);
++    LOG(INFO) << "OP6xT diagnostic: existing global DE installation "
++              << (installed ? "succeeded" : "failed");
++    if (installed) {
++        std::string existing_ref;
++        const bool matches = android::base::ReadFileToString(
++            std::string(DATA_MNT_POINT) + fscrypt_key_ref, &existing_ref) &&
++            existing_ref == diagnostic_policy.key_raw_ref;
++        LOG(INFO) << "OP6xT diagnostic: existing global DE reference "
++                  << (matches ? "matches" : "mismatch or unreadable");
++        if (!matches) return false;
++        KeyBuffer user_de_key;
++        const bool user_retrieved = retrieveKey(get_de_key_path(0), kEmptyAuthentication,
++                                                &user_de_key);
++        LOG(INFO) << "OP6xT diagnostic: user 0 DE retrieval "
++                  << (user_retrieved ? "succeeded" : "failed");
++        if (!user_retrieved) return false;
++        EncryptionPolicy user_policy;
++        const bool user_installed = install_storage_key(DATA_MNT_POINT, options, user_de_key,
++                                                        &user_policy);
++        LOG(INFO) << "OP6xT diagnostic: user 0 DE installation "
++                  << (user_installed ? "succeeded" : "failed");
++        if (user_installed && options.version == 1) {
++            android::base::unique_fd fd(open("/data/user_de/0", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
++            fscrypt_policy_v1 existing = {};
++            const bool policy_matches = fd.get() >= 0 &&
++                ioctl(fd.get(), FS_IOC_GET_ENCRYPTION_POLICY, &existing) == 0 &&
++                existing.version == FSCRYPT_POLICY_V1 &&
++                user_policy.key_raw_ref == std::string(
++                    reinterpret_cast<const char*>(existing.master_key_descriptor),
++                    sizeof(existing.master_key_descriptor));
++            LOG(INFO) << "OP6xT diagnostic: user 0 DE policy reference "
++                      << (policy_matches ? "matches" : "mismatch or unreadable");
++        }
++    }
++    return false;  // stop before any on-disk writes or CE processing
+ install:
+     if (!retrieveOrGenerateKey(device_key_path, device_key_temp, kEmptyAuthentication,
+                                makeGen(options), &device_key))

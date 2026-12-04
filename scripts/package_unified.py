@@ -8,6 +8,7 @@ import pathlib
 import re
 import struct
 import zipfile
+import root_addons
 
 PAGE = 4096
 MAX_BOOT = 64 * 1024 * 1024
@@ -107,11 +108,12 @@ def patch_installer(text, slot_code):
         raise ValueError("Unexpected upstream AB installer")
     return text[:start] + slot_code + "\n\n" + text[end:]
 
-def package(source, kernels, output):
+def package(source, kernels, output, root_assets=None):
     output.mkdir(parents=True, exist_ok=True)
     archives = sorted(p for p in source.glob("OrangeFox*.zip") if not p.stem.endswith("_lite"))
     if len(archives) != 1:
         raise ValueError(f"Expected one built OrangeFox installer, got {archives}")
+    addons = root_addons.entries(root_addons.stage(root_assets or source / '.root-addons'))
     with zipfile.ZipFile(archives[0]) as original:
         header, base_kernel, ramdisk = split_image(original.read("recovery.img"))
         if base_kernel != (kernels/"Image-4.9.gz-dtb").read_bytes():
@@ -122,13 +124,19 @@ def package(source, kernels, output):
             k = (kernels/f"Image-{version}.gz-dtb").read_bytes()
             require_lzma_kernel(k)
             images[version] = make_image(header, k, ramdisk)
+        # Do not publish a legacy runtime whose post-install copies are stale.
+        import os
+        if os.environ.get("ORANGEFOX_LEGACY_RUNTIME") == "1":
+            from verify_legacy_runtime import verify
+            verify(images["4.9"])
+            verify(images["4.19"])
         text = patch_installer(original.read(INSTALLER).decode(),
                                pathlib.Path(__file__).with_name("unified-install-slots.sh").read_text())
         archive = output/"OrangeFox-OP6xT.zip"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for info in original.infolist():
                 name = info.filename
-                if name in ("META-INF/MANIFEST.MF", "META-INF/CERT.SF", "META-INF/CERT.RSA"):
+                if name in addons or name in ("META-INF/MANIFEST.MF", "META-INF/CERT.SF", "META-INF/CERT.RSA"):
                     continue
                 data = original.read(name)
                 if name == INSTALLER:
@@ -138,11 +146,17 @@ def package(source, kernels, output):
                 if name != "op6xt-repack.sh":
                     z.writestr(info, data)
             z.writestr("op6xt-repack.sh", pathlib.Path(__file__).with_name("unified-repack.sh").read_bytes())
+            # Keep root installers outside the boot ramdisk; copy signed APK bytes unchanged.
+            for name, path in addons.items():
+                z.write(path, name, compress_type=zipfile.ZIP_STORED)
         for version, image in images.items():
             (output/f"OrangeFox-OP6xT-{version}.img").write_bytes(image)
     with zipfile.ZipFile(archive) as z:
         assert z.testzip() is None
         assert split_image(z.read("recovery.img"))[2] == ramdisk
+        for name, path in addons.items():
+            assert z.namelist().count(name) == 1
+            assert hashlib.sha256(z.read(name)).digest() == hashlib.sha256(path.read_bytes()).digest()
     (output/"SHA256SUMS").write_text("".join(
         f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
         for p in sorted(output.iterdir()) if p.suffix in (".img", ".zip")))
@@ -152,5 +166,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for arg in ("source", "kernels", "output"):
         parser.add_argument(arg, type=pathlib.Path)
+    parser.add_argument("--root-assets", type=pathlib.Path)
     args = parser.parse_args()
-    package(args.source, args.kernels, args.output)
+    package(args.source, args.kernels, args.output, args.root_assets)

@@ -5,6 +5,9 @@ if [[ "$(uname -s)" != Linux || "$(id -u)" == 0 ]]; then
   echo "Use a non-root Linux build host." >&2; exit 1
 fi
 tree="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Android envsetup can prepend older Python wrappers to PATH.
+PYTHON3="${ORANGEFOX_PYTHON3:-/usr/bin/python3}"
+"$PYTHON3" -c 'import sys; assert sys.version_info >= (3, 10), "Python 3.10+ required"'
 root="${1:-$HOME/fox_12.1}"
 device="${2:-fajita}"
 case "$device" in fajita|enchilada) ;; *) echo "Invalid device: $device" >&2; exit 1;; esac
@@ -29,7 +32,7 @@ if [[ ! -f "$root/.orangefox-sync-ok" || ! -f "$root/build/envsetup.sh" || ! -d 
   # The upstream helper uses all CPUs for parallel downloads and aborts
   # immediately on transient fetch errors. Limit concurrency and retry
   # only repo sync, never the source patches.
-  python3 "$tree/scripts/prepare_sync.py" "$syncdir/orangefox_sync.sh"
+  "$PYTHON3" "$tree/scripts/prepare_sync.py" "$syncdir/orangefox_sync.sh"
   (cd "$syncdir"; bash orangefox_sync.sh --branch 12.1 --path "$root")
   df -h "$root"
   test -f "$root/build/envsetup.sh"
@@ -38,6 +41,14 @@ if [[ ! -f "$root/.orangefox-sync-ok" || ! -f "$root/build/envsetup.sh" || ! -d 
   touch "$root/.orangefox-sync-ok"
 fi
 if [[ "${4:-}" == --sync-only ]]; then exit 0; fi
+if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
+  export ORANGEFOX_LEGACY_RUNTIME="${ORANGEFOX_LEGACY_RUNTIME:-1}"
+fi
+# Do not accidentally produce a non-legacy build from a legacy-patched tree.
+if [[ -f "$root/bootable/recovery/.op6xt-legacy-pie-stage.json" && "${ORANGEFOX_LEGACY_RUNTIME:-0}" != 1 ]]; then
+  echo "Legacy-patched source tree: enable ORANGEFOX_LEGACY_RUNTIME=1 or use a clean checkout." >&2
+  exit 1
+fi
 stage=configure-device
 dest="$root/device/oneplus/$device"
 mkdir -p "$dest"
@@ -45,9 +56,18 @@ mkdir -p "$dest"
 rm -f "$dest/ofox_enchilada.mk" "$dest/prebuilt/Image.gz-dtb"
 # Do not sync phone diagnostics or boot backups to the source checkout.
 (cd "$tree"; git ls-files -z -- Android.bp Android.mk AndroidProducts.mk BoardConfig.mk device.mk ofox_fajita.mk vendorsetup.sh system.prop bootctrl gpt-utils prebuilt recovery | tar --null -T - -cf -) | (cd "$dest"; tar -xf -)
-python3 "$tree/scripts/configure_device.py" "$dest" "$device" "$kernel"
+"$PYTHON3" "$tree/scripts/configure_device.py" "$dest" "$device" "$kernel"
 if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
-  python3 "$tree/scripts/prepare_unified.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_unified.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_cpu_rendering.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_rom_identity.py" "$root"
+  # Include the stock-ROM crypto profiles in the production unified build.
+  if [[ "${ORANGEFOX_LEGACY_RUNTIME:-0}" == 1 ]]; then
+    "$PYTHON3" "$tree/scripts/prepare_legacy_runtime.py" "$root"
+    "$PYTHON3" "$tree/scripts/install_legacy_runtime.py" "$root" "$dest"
+  fi
+  "$PYTHON3" "$tree/scripts/prepare_root_addons.py" "$root"
+  "$PYTHON3" "$tree/scripts/root_addons.py" "$root/.op6xt-assets"
   bash -c 'source "$1"; test "$FOX_VANILLA_BUILD:$OF_SUPPORT_ALL_BLOCK_OTA_UPDATES:$OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES:$OF_DONT_PATCH_ON_FRESH_INSTALLATION" = "0:1:1:1"' _ "$dest/vendorsetup.sh"
 fi
 cd "$root"
@@ -82,6 +102,11 @@ if [[ $? != 0 ]]; then
   echo "Device vendorsetup failed" >&2
   exit 1
 fi
+if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
+  export FOX_USE_SPECIFIC_MAGISK_ZIP="$root/.op6xt-assets/Magisk-v31.1.apk"
+  export FOX_MOVE_MAGISK_INSTALLER_TO_RAMDISK=0
+  export FOX_DELETE_MAGISK_ADDON=0
+fi
 stage=lunch
 lunch "ofox_${device}-eng"
 rc=$?
@@ -101,6 +126,9 @@ trap 'rc=$?; echo "ERROR: stage=${stage:-setup} line=$LINENO status=$rc" >&2; ex
 stage=collect
 output="$tree/build-output/$device/$kernel"
 mkdir -p "$output"
+if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
+  "$PYTHON3" "$tree/scripts/root_addons.py" "$output/.root-addons" --source "$root/.op6xt-assets"
+fi
 find "$OUT_DIR/target/product/$device" -maxdepth 1 -type f \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' -o -name 'boot.img' \) -exec cp -v {} "$output/" \;
 test -s "$output/boot.img" || find "$output" -name 'OrangeFox*.img' | grep -q .
 (cd "$output"; find . -maxdepth 1 -type f \( -name "*.img" -o -name "*.zip" \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
