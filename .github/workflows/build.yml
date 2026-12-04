@@ -84,9 +84,6 @@ jobs:
         id: compile
         run: |
           set -o pipefail
-          bash scripts/monitor-build.sh "$HOME/fox_12.1" > >(tee runner-diagnostics.log) 2>&1 &
-          monitor=$!
-          trap 'kill "$monitor" 2>/dev/null || true' EXIT
           bash build-local.sh "$HOME/fox_12.1" fajita 4.9 2>&1 | tee build-OP6xT.log
           python3 scripts/package_unified.py build-output/fajita/4.9 prebuilt build-output/OP6xT
           python3 scripts/verify_images.py build-output/OP6xT 4.9 --only OrangeFox-OP6xT-4.9.img
@@ -125,7 +122,6 @@ jobs:
           name: build-logs
           path: |
             sync-sources.log
-            runner-diagnostics.log
             build-*.log
           if-no-files-found: ignore
           retention-days: 7

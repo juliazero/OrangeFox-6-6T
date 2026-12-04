@@ -1,0 +1,76 @@
+#!/system/bin/sh
+# OP6xT: bind decryption to the installed ROM's real version before starting
+# QSEE/Keymaster. Never guess a patch level and never mount userdata here.
+set -eu
+log() { echo "OP6xT crypto: $*" >> /tmp/recovery.log; }
+fail() { log "$*; crypto.ready remains 0"; exit 2; }
+setprop crypto.ready 0 || exit 2
+case "$(getprop ro.boot.slot_suffix)" in
+  _a|_b) slot=$(getprop ro.boot.slot_suffix);;
+  *) fail "invalid active slot";;
+esac
+case "$(getprop fox_dynamic_device)" in
+  0) blocks=/dev/block/by-name;;
+  1) blocks=/dev/block/mapper;;
+  *) fail "partition layout not established";;
+esac
+[ -b "$blocks/system$slot" ] && [ -b "$blocks/vendor$slot" ] ||
+  fail "system/vendor block devices unavailable"
+command -v resetprop >/dev/null || fail "resetprop unavailable"
+work=$(mktemp -d /tmp/op6xt-crypto.XXXXXX) || fail "cannot create mount directories"
+sys_mounted=0
+ven_mounted=0
+cleanup() {
+  if [ "$ven_mounted" = 1 ]; then umount "$work/vendor" || return 1; ven_mounted=0; fi
+  if [ "$sys_mounted" = 1 ]; then umount "$work/system" || return 1; sys_mounted=0; fi
+  rmdir "$work/vendor" "$work/system" "$work" || return 1
+}
+trap 'cleanup || true' EXIT
+mkdir "$work/system" "$work/vendor" || fail "cannot create mount directories"
+mount_ro() {
+  mount -t ext4 -o ro,noload "$1" "$2" ||
+    mount -t erofs -o ro "$1" "$2"
+}
+mount_ro "$blocks/system$slot" "$work/system" || fail "system read-only mount failed"
+sys_mounted=1
+mount_ro "$blocks/vendor$slot" "$work/vendor" || fail "vendor read-only mount failed"
+ven_mounted=1
+system_props="$work/system/system/build.prop"
+[ -f "$system_props" ] || system_props="$work/system/build.prop"
+vendor_props="$work/vendor/build.prop"
+[ -f "$vendor_props" ] || vendor_props="$work/vendor/etc/build.prop"
+[ -r "$system_props" ] && [ -r "$vendor_props" ] || fail "ROM build.prop unavailable"
+read_prop() {
+  awk -F= -v key="$1" '$1==key {v=substr($0,index($0,"=")+1); if(found && value!=v) exit 2; value=v; found=1} END {if(!found || value=="") exit 1; print value}' "$2"
+}
+release=$(read_prop ro.build.version.release "$system_props") || fail "missing OS release"
+system_patch=$(read_prop ro.build.version.security_patch "$system_props") || fail "missing system patch"
+vendor_patch=$(read_prop ro.vendor.build.security_patch "$vendor_props") || fail "missing vendor patch"
+printf '%s\n' "$release" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' || fail "invalid OS release"
+for patch in "$system_patch" "$vendor_patch"; do
+  printf '%s\n' "$patch" | grep -Eq '^20[0-8][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$' ||
+    fail "invalid ROM patch level"
+done
+cleanup || fail "cannot unmount ROM partitions"
+trap - EXIT
+sync_prop() {
+  resetprop "$1" "$2" || fail "resetprop failed for $1"
+  [ "$(getprop "$1")" = "$2" ] || fail "property mismatch for $1"
+}
+sync_prop ro.build.version.release "$release"
+sync_prop ro.build.version.security_patch "$system_patch"
+sync_prop ro.vendor.build.security_patch "$vendor_patch"
+# The recovery prop file is RAM-backed. Keep it consistent with the live
+# property service, as the upstream Qualcomm script also does.
+[ -f /prop.default ] || fail "recovery prop.default missing"
+tmp_prop=$(mktemp /tmp/op6xt-props.XXXXXX) || fail "cannot stage recovery properties"
+awk -F= -v rel="$release" -v sys="$system_patch" -v ven="$vendor_patch" '
+  $1=="ro.build.version.release" || $1=="ro.build.version.security_patch" ||
+  $1=="ro.vendor.build.security_patch" {next}
+  {print}
+  END {print "ro.build.version.release=" rel; print "ro.build.version.security_patch=" sys; print "ro.vendor.build.security_patch=" ven}
+' /prop.default > "$tmp_prop" || fail "cannot update recovery property file"
+cat "$tmp_prop" > /prop.default || fail "cannot write recovery property file"
+rm -f "$tmp_prop"
+log "ROM release=$release system=$system_patch vendor=$vendor_patch"
+setprop crypto.ready 1 || fail "cannot enable crypto services"
