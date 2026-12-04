@@ -649,7 +649,7 @@ apply_retrofit(root.parent.parent)
 print("Unified recovery source patches applied.")
 
 # ORS parser takes the restore folder before the partition selection.
-if 'restore <backupname-or-path> [SDCRBAEMU]' not in (root / "orscmd/orscmd.cpp").read_text():
+if 'restore <backupname-or-path> [SDCRBAEM' not in (root / "orscmd/orscmd.cpp").read_text():
     replace("orscmd/orscmd.cpp", 'printf("  restore <SDCRBAEM> [backupname]\\n");',
         'printf("  restore <backupname-or-path> [SDCRBAEM]\\n");')
 

@@ -11,6 +11,8 @@ if state is not None:
     for rel, digest in state.items():
         if sha((root / rel).read_text()) != digest:
             raise SystemExit(f'Staged source changed: {rel}')
+if '// Dual-slot retrofit Super discovery.' in (root / 'bootable/recovery/partitionmanager.cpp').read_text():
+    sys.exit(0)
 updates = {}
 def replace(rel, old, new):
     rel = 'bootable/recovery/' + rel

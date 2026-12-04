@@ -41,6 +41,7 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
             ('prepare_super_backup.py',[]),
             ('prepare_rom_version.py',[]),
             ('prepare_super_restore.py',[]),
+            ('prepare_super_dual_slot.py',[]),
         ):
             subprocess.run([sys.executable,str(recipe/name),str(target),*args],check=True)
     stage()

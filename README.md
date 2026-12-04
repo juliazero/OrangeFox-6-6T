@@ -41,15 +41,18 @@ Do **not** flash the temporary-boot IMG directly to the boot partition. The inst
 
 ## Retrofit Super backups
 
-On a supported retrofit dynamic layout, select **Super (slot A/B)** in Backup. It includes the complete physical system, vendor and odm images for the currently booted slot, including logical partition metadata. A typical 6T backup uses 3984 MiB. There is no separate Super format or raw Super flash option.
+On a supported retrofit dynamic layout, recovery independently discovers **Super (slot A)** and **Super (slot B)**. A group is available only if its logical partition metadata and physical backing devices are valid. Each includes the complete physical system, vendor and odm images, including logical partition metadata (3984 MiB per slot on the tested 6T). Select one or both groups without switching slots. There is no separate Super format or raw Super flash option.
 
-To restore, select the complete Super group on its original slot, while the retrofit layout is still recognized. Restore Super separately from boot, data and other partitions. All three raw images must have matching SHA-256 sidecars. Recovery verifies them before unmapping the logical partitions, claims all three physical devices exclusively, and verifies each image again after writing. Reboot recovery before any further recovery operation. An interrupted or failed write is not atomic; retry from recovery before booting Android.
+Restore one Super group at a time to its original slot, while the retrofit layout is still recognized. All three raw images must have matching SHA-256 sidecars. Recovery verifies them before obtaining exclusive access to all three physical devices and verifies each image again after writing. Restoring an inactive slot leaves the active slot's mappings intact. Reboot recovery before any further recovery operation. An interrupted or failed write is not atomic; retry from recovery before booting Android.
 
 For automation:
 
 ```sh
-adb shell twrp backup U
-adb shell twrp restore /path/to/backup U
+adb shell twrp backup U        # Booted slot
+adb shell twrp backup V        # Other slot
+adb shell twrp backup UV       # Both slots
+adb shell twrp restore /path/to/backup U  # Booted slot
+adb shell twrp restore /path/to/backup V  # Other slot
 ```
 
 Backup names use the installed ROM's verified identity, e.g. `2026-12-04--17-24-15_Evolution_X_12.3`. If a reliable release version is unavailable, the name omits the version rather than using a generic build ID.
@@ -63,7 +66,7 @@ The following summarizes testing on a physical OnePlus 6T. Earlier results are n
 | OxygenOS 9 | Legacy FBE path tested in development; final candidate regression pending. |
 | OxygenOS 10 | FBE, MTP and backup/restore tested in earlier candidates; final candidate regression pending. |
 | OxygenOS 11.1.2.2 | Password, PIN, pattern, MTP, backup/restore and full OTA tested in earlier candidates. V59 4.9 renderer and recovery boot verified. Native legacy userdata regression on V59 pending. |
-| Evolution X 17 / Android 17 (12.3, 2026-10-29) | V59: FBE, 6×6 pattern, full A→B OTA, automatic recovery reinstallation, Android boot and installed recovery boot verified. V62: ROM release detection, complete Super backup/restore and invalid-backup rejection verified. |
+| Evolution X 17 / Android 17 (12.3, 2026-10-29) | V59: FBE, 6×6 pattern, full A→B OTA, automatic recovery reinstallation, Android boot and installed recovery boot verified. V63: ROM release detection, both-slot Super backup, active and inactive Super restore, and invalid-backup rejection verified (active restore and rejection on V62). |
 | OnePlus 6 (enchilada) | Supported by device detection and packaging; no physical validation yet. |
 | OxygenOS 8 and other untested legacy firmware | Not supported as a validated FBE configuration. |
 
