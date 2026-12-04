@@ -1,0 +1,131 @@
+name: Build OrangeFox OP6 series
+on:
+  workflow_dispatch:
+    inputs:
+      static_analysis:
+        description: Run optional clang-tidy analysis
+        type: boolean
+        default: false
+  push:
+    branches: [android-12.1, main]
+    paths-ignore: ['**.md']
+permissions:
+  contents: read
+concurrency:
+  group: orangefox-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      ORANGEFOX_UNIFIED: '1'
+      ORANGEFOX_INCREMENTAL: '0'
+      ORANGEFOX_JOBS: '4'
+      ORANGEFOX_CI_SKIP_TIDY: ${{ inputs.static_analysis && 'false' || 'true' }}
+      WITH_TIDY: 'false'
+      USE_CCACHE: '1'
+      CCACHE_EXEC: /usr/bin/ccache
+      CCACHE_COMPILERCHECK: content
+      GIT_TERMINAL_PROMPT: '0'
+      REPO_NO_INTERACTIVE: '1'
+      USE_SSH: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reclaim runner disk
+        run: bash scripts/reclaim-disk.sh
+      - name: Install Android build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libssl-dev libxml2 libxml2-utils lzop openjdk-11-jdk python-is-python3 python3 rsync schedtool squashfs-tools unzip xsltproc zip zlib1g-dev
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/.local/bin/repo"
+          chmod +x "$HOME/.local/bin/repo"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          git config --global user.name orangefox-ci
+          git config --global user.email orangefox-ci@users.noreply.github.com
+          git config --global advice.detachedHead false
+          git config --global http.version HTTP/1.1
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        id: compiler-cache
+        with:
+          path: ~/fox_12.1/.ccache
+          key: ccache-v2-ubuntu22-fox12.1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-v2-ubuntu22-fox12.1-
+            ccache-v1-ubuntu22-fox12.1-
+      - name: Configure compiler cache
+        run: |
+          export CCACHE_DIR="$HOME/fox_12.1/.ccache"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$CCACHE_DIR/tmp"
+          ccache --max-size 4G
+          ccache --zero-stats
+          ccache --show-config
+      - name: Check source inputs
+        run: |
+          bash -n build-local.sh
+          bash -n scripts/build-selected.sh
+          bash -c 'source vendorsetup.sh; test "$FOX_VANILLA_BUILD:$OF_SUPPORT_ALL_BLOCK_OTA_UPDATES:$OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES" = "1:0:1"'
+          python3 -m py_compile scripts/*.py
+          sha256sum -c kernels.sha256
+          git diff --check
+      - name: Sync sources once
+        run: |
+          set -o pipefail
+          bash build-local.sh "$HOME/fox_12.1" fajita 4.9 --sync-only 2>&1 | tee sync-sources.log
+      - name: Configure optional static analysis
+        if: ${{ !inputs.static_analysis }}
+        run: python3 scripts/prepare_ci.py "$HOME/fox_12.1"
+      - name: Build unified recovery and package both kernels
+        id: compile
+        run: |
+          set -o pipefail
+          bash scripts/monitor-build.sh "$HOME/fox_12.1" > >(tee runner-diagnostics.log) 2>&1 &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          bash build-local.sh "$HOME/fox_12.1" fajita 4.9 2>&1 | tee build-OP6xT.log
+          python3 scripts/package_unified.py build-output/fajita/4.9 prebuilt build-output/OP6xT
+          python3 scripts/verify_images.py build-output/OP6xT 4.9 --only OrangeFox-OP6xT-4.9.img
+          python3 scripts/verify_images.py build-output/OP6xT 4.19 --only OrangeFox-OP6xT-4.19.img
+          echo "ok_unified=true" >> "$GITHUB_OUTPUT"
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats || true
+      - name: Save compiler cache
+        if: ${{ always() && steps.compiler-cache.outcome == 'success' && steps.compile.outcome != 'skipped' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/fox_12.1/.ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+      - name: Summarize failure
+        if: failure()
+        run: |
+          for log in sync-sources.log build-*.log; do
+            [[ -f "$log" ]] || continue
+            echo "### $log (last 80 lines)" >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~text' >> "$GITHUB_STEP_SUMMARY"
+            tail -80 "$log" >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          done
+          df -h
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.compile.outputs.ok_unified == 'true' }}
+        with:
+          name: OrangeFox-OP6xT-${{ github.sha }}
+          path: build-output/OP6xT/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-logs
+          path: |
+            sync-sources.log
+            runner-diagnostics.log
+            build-*.log
+          if-no-files-found: ignore
+          retention-days: 7

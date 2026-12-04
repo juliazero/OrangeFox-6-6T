@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+*.mk text eol=lf
+*.rc text eol=lf
+*.fstab text eol=lf
+*.img binary
+*.gz-dtb binary

@@ -1,7 +1,7 @@
 export TARGET_ARCH="arm64-v8a"
 
 # Some about us
-export OF_MAINTAINER=Wishmasterflo
+export OF_MAINTAINER=Unofficial-fajita-test
 
 # Build environment stuffs
 export FOX_BUILD_DEVICE="fajita"
@@ -37,7 +37,8 @@ export OF_USE_LEGACY_BATTERY_SERVICES=1
 
 # OTA for custom ROMs
 export OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES=1
-export OF_SUPPORT_ALL_BLOCK_OTA_UPDATES=1
+# Legacy block OTA support conflicts with FOX_VANILLA_BUILD.
+export OF_SUPPORT_ALL_BLOCK_OTA_UPDATES=0
 export OF_FIX_OTA_UPDATE_MANUAL_FLASH_ERROR=1
 
 # -- add settings for R11 --
@@ -63,3 +64,7 @@ export OF_USE_LZ4_COMPRESSION=1
 export FOX_USE_NANO_EDITOR=1
 export OF_DONT_KEEP_LOG_HISTORY=1
 export OF_NO_SPLASH_CHANGE=1
+
+# Use the verified LineageOS 24 prebuilt kernel.
+export OF_FORCE_PREBUILT_KERNEL=1
+export FOX_VANILLA_BUILD=1
