@@ -104,7 +104,8 @@ replace('gui/gui.cpp','''extern "C" int gui_loadResources(void)
         gGuiInitialized = 1;
         return 0;
     }''')
-replace('gui/action.cpp','''  // find function and execute it
+if 'OP6xT: action unavailable in diagnostic mode' not in (root/'bootable/recovery/gui/action.cpp').read_text():
+    replace('gui/action.cpp','''  // find function and execute it
   mapFunc::const_iterator funcitr = mf.find(function);''','''  if (TWFunc::Fox_Property_Get("orangefox.op6xt.limited") == "1" &&
       !(function == "reboot" && (arg == "system" || arg == "recovery" ||
                                   arg == "bootloader" || arg == "poweroff"))) {
@@ -113,6 +114,13 @@ replace('gui/action.cpp','''  // find function and execute it
   }
   // find function and execute it
   mapFunc::const_iterator funcitr = mf.find(function);''')
+# The stock lockscreen dismisses its overlay using an empty argument.
+# Do not permit arbitrary overlay navigation or any partition action.
+replace('gui/action.cpp', '''      !(function == "reboot" && (arg == "system" || arg == "recovery" ||
+                                  arg == "bootloader" || arg == "poweroff"))) {''', '''      !((function == "reboot" && (arg == "system" || arg == "recovery" ||
+                                  arg == "bootloader" || arg == "poweroff")) ||
+        (function == "overlay" && arg.empty()))) {''')
+
 replace('twrp.cpp','''	gui_loadResources();
 
 	std::string value;''','''	gui_loadResources();
