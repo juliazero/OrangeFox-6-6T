@@ -34,7 +34,8 @@ userdata=/dev/block/bootdevice/by-name/userdata
 actual_fs=$(fs_type "$userdata")
 if [ -b "$vendor" ]; then
   vendor_fs=$(fs_type "$vendor")
-  if { [ "$vendor_fs" = erofs ] && mount -t erofs -o ro "$vendor" "$work/vendor"; } ||
+  if { [ "$vendor_fs" = squashfs ] && mount -t squashfs -o ro "$vendor" "$work/vendor"; } ||
+     { [ "$vendor_fs" = erofs ] && mount -t erofs -o ro "$vendor" "$work/vendor"; } ||
      { [ "$vendor_fs" = ext4 ] && mount -t ext4 -o ro,noload "$vendor" "$work/vendor"; }; then
     mounted=1
     for f in "$work"/vendor/etc/fstab.qcom "$work"/vendor/etc/fstab.*; do
@@ -78,7 +79,7 @@ if [ "$dynamic" = 1 ]; then
     [ -b "$block" ] || continue
     fs=$(fs_type "$block")
     case "$fs" in
-      erofs|ext4) ;;
+      erofs|squashfs|ext4) ;;
       *) echo "OP6xT: unsupported or unreadable logical filesystem on $block"; exit 1;;
     esac
     # Use fstab v2: Process_Fstab invokes Prepare_Super_Volume for
@@ -92,8 +93,8 @@ else
     block="/dev/block/by-name/$part$slot"
     [ -b "$block" ] || continue
     fs=$(fs_type "$block")
-    if [ "$fs" = erofs ]; then
-      awk -v part="/$part" '$1==part {$2="erofs"; gsub(/;wipeingui/,""); $0=$0 ";fsflags=ro;canbewiped=0"} {print}' "$work/flags" > "$work/flags.next"
+    if [ "$fs" = erofs ] || [ "$fs" = squashfs ]; then
+      awk -v part="/$part" -v fs="$fs" '$1==part {$2=fs; gsub(/;wipeingui/,""); $0=$0 ";fsflags=ro;canbewiped=0"} {print}' "$work/flags" > "$work/flags.next"
       mv "$work/flags.next" "$work/flags"
     fi
   done

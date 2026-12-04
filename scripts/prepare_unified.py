@@ -471,8 +471,25 @@ replace("gui/text.cpp",
 \t}
 \treturn 2;""")
 # EROFS is intrinsically read-only regardless of the current mount toggle.
-replace("partition.cpp", 'if (Mount_Read_Only)\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")',
+if 'if (Mount_Read_Only || Current_File_System == "erofs" || Current_File_System == "squashfs")' not in (root / "partition.cpp").read_text():
+    replace("partition.cpp", 'if (Mount_Read_Only)\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")',
         'if (Mount_Read_Only || Current_File_System == "erofs")\n\t\tflags |= MS_RDONLY;\n\telse\n\t\tflags &= ~MS_RDONLY;\n\n\tif (Fstab_File_System == "yaffs2")')
+# Extend the read-only rule on fresh and previously staged sources.
+import hashlib, json
+marker = root / ".op6xt-legacy-pie-stage.json"
+part = root / "partition.cpp"
+before = part.read_text(encoding="utf-8")
+after = before.replace('if (Mount_Read_Only || Current_File_System == "erofs")',
+                       'if (Mount_Read_Only || Current_File_System == "erofs" || Current_File_System == "squashfs")')
+if after != before:
+    state = json.loads(marker.read_text()) if marker.exists() else None
+    key = "bootable/recovery/partition.cpp"
+    if state is not None and key in state:
+        assert hashlib.sha256(before.encode()).hexdigest() == state[key], "Unexpected staged partition.cpp"
+        state[key] = hashlib.sha256(after.encode()).hexdigest()
+    part.write_text(after, encoding="utf-8", newline="\n")
+    if state is not None:
+        marker.write_text(json.dumps(state, indent=2) + "\n")
 # Settings already live on internal storage; do not repeatedly attempt an
 # undefined /persist filesystem mount (raw persist_image backup stays intact).
 replace("data.cpp", 'if (PartitionManager.Mount_By_Path("/persist", false))',
