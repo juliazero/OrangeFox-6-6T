@@ -133,6 +133,93 @@ for i,(label,arg) in enumerate([('Bootloader','bootloader'),('Recovery','recover
     page+=f'''            <button><font resource="Secondary" color="#FFFFFF"/><fill color="#3C3C3C"/><highlight color="#805029"/><placement x="{x}" y="{y}" w="480" h="144"/><text>{label}</text><action function="reboot">{arg}</action></button>\n'''
 page+='        </page>\n'
 replace('gui/theme/portrait_hdpi/pages/main.xml','\t\t<page name="main">',page+'\t\t<page name="main">')
+# Pie HALs run in separate private mount namespaces. A normal unmount in
+# recovery cannot release their inherited userdata superblocks.
+replace('partition.cpp', 'bool TWPartition::Wipe_Encryption() {', '''static bool Op6xtPieFormat(const std::string& path) {
+    return path == "/data" &&
+        android::base::GetProperty("orangefox.op6xt.crypto_profile", "") == "pie" &&
+        android::base::GetProperty("orangefox.op6xt.stock_profile", "") == "oos9";
+}
+
+static bool Op6xtStopPieFormatServices(const std::string& path) {
+    if (!Op6xtPieFormat(path)) return true;
+    const char* services[] = {"gatekeeper-1-0-qti", "keymaster-4-0-qti", "qseecomd"};
+    if (!android::base::SetProperty("crypto.ready", "0")) {
+        LOGERR("OP6xT: cannot disable Pie crypto startup; reboot recovery before retrying.\\n");
+        return false;
+    }
+    for (const char* service : services) {
+        const auto key = std::string("init.svc.") + service;
+        const auto state = android::base::GetProperty(key, "");
+        if (!state.empty() && state != "stopped" &&
+            !android::base::SetProperty("ctl.stop", service)) {
+            LOGERR("OP6xT: cannot stop %s; reboot recovery before retrying.\\n", service);
+            return false;
+        }
+    }
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        bool stopped = true;
+        for (const char* service : services) {
+            const auto state = android::base::GetProperty(std::string("init.svc.") + service, "");
+            if (!state.empty() && state != "stopped") stopped = false;
+        }
+        if (stopped) {
+            LOGINFO("OP6xT: Pie crypto services stopped before formatting userdata\\n");
+            return true;
+        }
+        usleep(100000);
+    }
+    LOGERR("OP6xT: Pie crypto services still active; reboot recovery before retrying.\\n");
+    return false;
+}
+
+static bool Op6xtCheckPieFormatTarget(const std::string& path, const std::string& block) {
+    if (!Op6xtPieFormat(path)) return true;
+    struct stat st {};
+    if (stat(block.c_str(), &st) != 0 || !S_ISBLK(st.st_mode)) {
+        LOGERR("OP6xT: invalid userdata block device\\n");
+        return false;
+    }
+    // Exclusive block open detects mounts in other namespaces and device
+    // mapper holders. Never use forced or lazy unmounts to bypass this check.
+    int fd = open(block.c_str(), O_RDONLY | O_EXCL | O_CLOEXEC);
+    if (fd < 0) {
+        LOGERR("OP6xT: userdata still in use (%s); reboot recovery before retrying.\\n", strerror(errno));
+        return false;
+    }
+    close(fd);
+    return true;
+}
+
+bool TWPartition::Wipe_Encryption() {
+    if (!Op6xtStopPieFormatServices(Mount_Point))
+        return false;''')
+# Cover direct filesystem changes as well as Format Data. The first helper
+# is idempotent and only affects the confirmed stock Pie profile.
+for signature in ('bool TWPartition::Wipe_EXTFS(string File_System) {',
+                  'bool TWPartition::Wipe_EXT4() {',
+                  'bool TWPartition::Wipe_F2FS() {'):
+    replace('partition.cpp', signature, signature + '''
+    if (!Op6xtStopPieFormatServices(Mount_Point))
+        return false;''')
+# Check after normal unmount and validated block-device selection,
+# immediately before calculating formatter size. Anchor within each function.
+rel='bootable/recovery/partition.cpp'
+part=updates.get(rel,(root/rel).read_text())
+for signature in ('bool TWPartition::Wipe_EXTFS(string File_System) {',
+                  'bool TWPartition::Wipe_EXT4() {',
+                  'bool TWPartition::Wipe_F2FS() {'):
+    begin=part.index(signature)
+    end=part.find('\nbool TWPartition::',begin+len(signature))
+    assert end>begin
+    section=part[begin:end]
+    check='    if (!Op6xtCheckPieFormatTarget(Mount_Point, Actual_Block_Device))\n        return false;\n'
+    if check not in section:
+        anchor='\tunsigned long long dev_sz = TWFunc::IOCTL_Get_Block_Size(Actual_Block_Device.c_str());'
+        if section.count(anchor)!=1:
+            raise SystemExit('Unexpected formatter size anchor: '+signature)
+        part=part[:begin]+section.replace(anchor,check+anchor,1)+part[end:]
+updates[rel]=part
 for rel,s in updates.items():
     if rel.endswith('.xml'):ET.fromstring(s)
     (root/rel).write_text(s,encoding='utf-8',newline='\n')
