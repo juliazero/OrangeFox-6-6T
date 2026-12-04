@@ -5,16 +5,17 @@ root = Path(sys.argv[1]) / "bootable/recovery"
 
 def replace(file, old, new):
     p = root / file
-    s = p.read_text()
+    s = p.read_text(encoding="utf-8")
     if new in s:
         return
     if s.count(old) != 1:
         raise SystemExit(f"Upstream changed: {file}: {old[:80]}")
-    p.write_text(s.replace(old, new, 1), newline="\n")
+    p.write_text(s.replace(old, new, 1), encoding="utf-8", newline="\n")
 
 replace("Android.mk", "ifeq ($(PRODUCT_USE_DYNAMIC_PARTITIONS),true)\n    LOCAL_CFLAGS += -DPRODUCT_USE_DYNAMIC_PARTITIONS=1",
         "ifeq ($(ORANGEFOX_UNIFIED),1)\n    LOCAL_CFLAGS += -DPRODUCT_USE_DYNAMIC_PARTITIONS=1\nendif\nifeq ($(PRODUCT_USE_DYNAMIC_PARTITIONS),true)\n    LOCAL_CFLAGS += -DPRODUCT_USE_DYNAMIC_PARTITIONS=1")
-replace("twrp.cpp", "TWFunc::Set_Sbin_Dir_Executable_Flags();", """TWFunc::Set_Sbin_Dir_Executable_Flags();
+if 'bool op6xt_dynamic = PartitionManager.Get_Super_Status();' not in (root / "twrp.cpp").read_text():
+    replace("twrp.cpp", "TWFunc::Set_Sbin_Dir_Executable_Flags();", """TWFunc::Set_Sbin_Dir_Executable_Flags();
     TWFunc::RunFoxScript("/system/bin/runatboot.sh", "");
     if (TWFunc::Fox_Property_Get("orangefox.op6xt.device").empty()) {
         LOGERR("OP6xT: cannot identify device\\n");
@@ -28,6 +29,12 @@ replace("twrp.cpp", "TWFunc::Set_Sbin_Dir_Executable_Flags();", """TWFunc::Set_S
         return -1;
     }
     property_set("fox_dynamic_device", op6xt_dynamic ? "1" : "0");""")
+replace("twrp.cpp", '    bool op6xt_dynamic = PartitionManager.Get_Super_Status();',
+        """    if (TWFunc::Fox_Property_Get("orangefox.op6xt.block_aliases_ready") != "1") {
+        LOGERR("OP6xT: physical partition aliases unavailable or conflicting\\n");
+        return -1;
+    }
+    bool op6xt_dynamic = PartitionManager.Get_Super_Status();""")
 replace("twrp.cpp", "// Load default values to set DataManager constants and handle ifdefs",
         """// Reapply hardware identity after upstream unified codename selection.
     TWFunc::RunFoxScript("/system/bin/runatboot.sh", "");
@@ -42,6 +49,16 @@ replace("twrp.cpp", 'printf("=> Processing %s\\n", fstab_filename.c_str());',
     }
     fstab_filename = "/tmp/op6xt-recovery.fstab";
     printf("=> Processing %s\\n", fstab_filename.c_str());""")
+# Android 8.1 uses /vendor/manifest.xml, before the VINTF directory
+# layout introduced by later Android releases. Do not select the recovery
+# ramdisk's newer Keymaster merely because the installed manifest is older.
+replace("twrp-functions.cpp", """\tif (Path_Exists(filename)) {
+\t\tchar* manifest = PageManager::LoadFileToBuffer(filename, NULL);""",
+        """\tif (!Path_Exists(filename) && Path_Exists(basepath + "/manifest.xml")) {
+\t\tfilename = basepath + "/manifest.xml";
+\t}
+\tif (Path_Exists(filename)) {
+\t\tchar* manifest = PageManager::LoadFileToBuffer(filename, NULL);""")
 replace("partitionmanager.cpp", """std::string TWPartitionManager::Get_Super_Partition() {
 \tint slot_number = Get_Active_Slot_Display() == "A" ? 0 : 1;
 \tstd::string super_device = fs_mgr_get_super_partition_name(slot_number);
@@ -139,21 +156,84 @@ replace("data.cpp", 'mPersist.SetValue("tw_button_vibrate", vibra_defaults.at(0)
         'mPersist.SetValue("tw_button_vibrate", "5");')
 replace("data.cpp", 'mPersist.SetValue("tw_keyboard_vibrate", vibra_defaults.at(1));',
         'mPersist.SetValue("tw_keyboard_vibrate", "10");')
-# Keep the already-mounted fscrypt superblock during data/media discovery.
-# Do not change general unmount/wipe semantics.
+# Preserve the decrypted fscrypt superblock during data/media discovery,
+# but never accumulate bind mounts on the internal storage alias.
 replace("partition.cpp", 'void TWPartition::Setup_Data_Media() {',
         'void TWPartition::Setup_Data_Media() {\n    const bool op6xt_data_was_mounted = Is_Mounted();')
+# Upgrade a reused source tree patched with the earlier FBE fix.
+p = root / "partition.cpp"
+s = p.read_text(encoding="utf-8")
+old_refresh = """                // Refresh the storage alias without dropping the fscrypt superblock.
+                if (umount2(Symlink_Mount_Point.c_str(), 0) != 0 && errno != EINVAL && errno != ENOENT)
+                    LOGERR("OP6xT: cannot unmount old storage alias: %s\\n", strerror(errno));
+                else if (!Bind_Mount(false))
+                    LOGERR("OP6xT: cannot bind internal storage\\n");"""
+new_refresh = """                // Bind_Mount is idempotent and refreshes a stale alias.
+                if (!Bind_Mount(false))
+                    LOGERR("OP6xT: cannot bind internal storage\\n");"""
+if old_refresh in s:
+    p.write_text(s.replace(old_refresh, new_refresh, 1), newline="\n")
 replace("partition.cpp", 'DataManager::SetValue(TW_INTERNAL_PATH, Mount_Point + "/media/0");\n\t\t\tUnMount(true);',
         'DataManager::SetValue(TW_INTERNAL_PATH, Mount_Point + "/media/0");\n'
         '            if (!Is_FBE || !op6xt_data_was_mounted) {\n'
         '                UnMount(true);\n'
-        '            } else {\n'
-        '                // Refresh the storage alias without dropping the fscrypt superblock.\n'
-        '                if (umount2(Symlink_Mount_Point.c_str(), 0) != 0 && errno != EINVAL && errno != ENOENT)\n'
-        '                    LOGERR("OP6xT: cannot unmount old storage alias: %s\\n", strerror(errno));\n'
-        '                else if (!Bind_Mount(false))\n'
-        '                    LOGERR("OP6xT: cannot bind internal storage\\n");\n'
+        '            } else {\n' + new_refresh + '\n'
         '            }')
+replace("partition.cpp", "bool TWPartition::Bind_Mount(bool Display_Error) {",
+        """// Only clear the dedicated internal-storage alias, never an arbitrary path.
+static bool Op6xtClearDataAlias(const std::string& path) {
+    if (path.empty())
+        return true;
+    if (path != "/sdcard" && path != "/emmc")
+        return false;
+    struct stat st {};
+    if (lstat(path.c_str(), &st) != 0)
+        return errno == ENOENT;
+    if (!S_ISDIR(st.st_mode))
+        return false;
+    // A previous recovery may have stacked multiple mounts. Use ordinary
+    // unmounts: a detached but referenced filesystem is unsafe to format.
+    for (int i = 0; i < 32; ++i) {
+        if (umount2(path.c_str(), 0) == 0)
+            continue;
+        if (errno == EINVAL || errno == ENOENT)
+            return true;
+        LOGERR("OP6xT: storage alias %s is busy: %s\\\\n", path.c_str(), strerror(errno));
+        return false;
+    }
+    LOGERR("OP6xT: too many storage alias mounts\\\\n");
+    return false;
+}
+
+bool TWPartition::Bind_Mount(bool Display_Error) {
+    if (Mount_Point == "/data" && !Symlink_Mount_Point.empty()) {
+        struct stat source {}, target {};
+        if (stat(Symlink_Path.c_str(), &source) == 0 &&
+            stat(Symlink_Mount_Point.c_str(), &target) == 0 &&
+            source.st_dev == target.st_dev && source.st_ino == target.st_ino)
+            return true;
+        if (!Op6xtClearDataAlias(Symlink_Mount_Point))
+            return false;
+    }""")
+replace("partition.cpp", "bool TWPartition::UnMount(bool Display_Error, int flags) {",
+        """bool TWPartition::UnMount(bool Display_Error, int flags) {
+    if (Mount_Point == "/data") {
+        if (Is_Mounted() && Is_Storage && MTP_Storage_ID > 0)
+            PartitionManager.Remove_MTP_Storage(MTP_Storage_ID);
+        // Clear all storage aliases even when /data was already unmounted.
+        if (!Op6xtClearDataAlias(Symlink_Mount_Point))
+            return false;
+        if (!Is_Mounted())
+            return true;
+        // Never report a lazy detach as a successful userdata unmount.
+        if (umount2(Mount_Point.c_str(), 0) == 0 && !Is_Mounted())
+            return true;
+        if (Display_Error)
+            gui_msg(Msg(msg::kError, "fail_unmount=Failed to unmount '{1}' ({2})")(Mount_Point)(strerror(errno)));
+        else
+            LOGINFO("OP6xT: unable to unmount userdata: %s\\\\n", strerror(errno));
+        return false;
+    }""")
 # Use the shipped Dark style as the initial theme, not a forced user setting.
 theme = root / "gui/theme/portrait_hdpi"
 style = theme / "themes/style.xml"
@@ -183,7 +263,7 @@ replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
 replace("gui/gui.cpp", "input_event ev;\n\tint ret = ev_get(&ev, timeout_ms);",
         "input_event ev{};\n\tint ret = ev_get(&ev, timeout_ms);")
 p = root / "gui/gui.cpp"
-s = p.read_text()
+s = p.read_text(encoding="utf-8")
 for old, new in (
     ("input_handler.processInput(input_timeout_ms); // get inputs but don't send drag notices",
      "bool got_event = input_handler.processInput(input_timeout_ms); // get inputs but don't send drag notices"),
@@ -474,6 +554,79 @@ replace("partitionmanager.cpp", """\tstd::pair<string, string> res;
 \t}
 \tstring command = "/system/bin/sha256sum -b " + twrpPart->Primary_Block_Device;
 \tif (twrpPart->Is_SlotSelect()) {""")
+# Route the built-in Flash Current OrangeFox action and other recovery
+# ramdisk replacement actions through the same safe installer as the ZIP.
+replace("twrpRepacker.cpp", "bool twrpRepacker::Repack_Image_And_Flash(const std::string& Target_Image, const struct Repack_Options_struct& Repack_Options) {",
+        """static std::string Op6xtShellQuote(const std::string& value) {
+    std::string result = "'";
+    for (char c : value) {
+        if (c == '\\'')
+            result += "'\\\\''";
+        else
+            result += c;
+    }
+    return result + "'";
+}
+
+static bool Op6xtRepackRecovery(const std::string& mode,
+                               const std::string& source, bool backup_first) {
+    const std::string helper = "/system/bin/op6xt-repack.sh";
+    const std::string tool = TWFunc::Get_MagiskBoot();
+    if (!TWFunc::Path_Exists(helper) || !TWFunc::Path_Exists(tool))
+        return false;
+    std::string backup;
+    if (backup_first) {
+        DataManager::GetValue(TW_BACKUPS_FOLDER_VAR, backup);
+        if (backup.empty() || !PartitionManager.Mount_By_Path(backup, false)) {
+            LOGERR("OP6xT: cannot mount backup destination\\n");
+            return false;
+        }
+        backup += "/OP6xT boot " + TWFunc::Get_Current_Date();
+    }
+    if (mode == "current") {
+        // Never capture files from the installed ROM or lazily detach mounts.
+        for (const std::string mount : {"/vendor", "/odm", "/product", "/system_ext"}) {
+            if (PartitionManager.Find_Partition_By_Path(mount) &&
+                PartitionManager.Is_Mounted_By_Path(mount) &&
+                !PartitionManager.UnMount_By_Path(mount, false)) {
+                LOGERR("OP6xT: cannot unmount %s\\n", mount.c_str());
+                return false;
+            }
+        }
+    }
+    std::string command = "/system/bin/sh " + Op6xtShellQuote(helper) + " " + mode + " " + Op6xtShellQuote(tool);
+    if (mode != "current")
+        command += " " + Op6xtShellQuote(source);
+    command += " " + Op6xtShellQuote(backup);
+    DataManager::SetProgress(0);
+    gui_print("Preparing both boot slots with their original first-stage files...\\n");
+    std::string output;
+    const int status = TWFunc::Exec_Cmd(command, output, true);
+    if (!output.empty())
+        gui_print("%s", output.c_str());
+    if (status != 0) {
+        LOGERR("OP6xT: recovery installation failed\\n");
+        return false;
+    }
+    DataManager::SetProgress(1);
+    gui_print("OrangeFox boot images verified and installed.\\n");
+    gui_msg(Msg(msg::kWarning, "repack_overwrite_warning=If device was previously rooted, then root has been overwritten and will need to be reinstalled."));
+    return true;
+}
+
+bool twrpRepacker::Repack_Image_And_Flash(const std::string& Target_Image, const struct Repack_Options_struct& Repack_Options) {
+    if (!TWFunc::Fox_Property_Get("orangefox.op6xt.device").empty() &&
+        Repack_Options.Type != REPLACE_KERNEL) {
+        if (Repack_Options.Type == REPLACE_RAMDISK_UNPACKED)
+            return Op6xtRepackRecovery("install", Target_Image, Repack_Options.Backup_First);
+        if (Repack_Options.Type == REPLACE_RAMDISK)
+            return Op6xtRepackRecovery("image", Target_Image, Repack_Options.Backup_First);
+        return false;
+    }""")
+replace("twrpRepacker.cpp", "bool twrpRepacker::Flash_Current_Twrp() {",
+        """bool twrpRepacker::Flash_Current_Twrp() {
+    if (!TWFunc::Fox_Property_Get("orangefox.op6xt.device").empty())
+        return Op6xtRepackRecovery("current", "", DataManager::GetIntValue("tw_repack_backup_first") != 0);""")
 from prepare_retrofit import apply as apply_retrofit
 apply_retrofit(root.parent.parent)
 print("Unified recovery source patches applied.")

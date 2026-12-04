@@ -13,6 +13,7 @@ flags=/etc/twrp.flags
 work=/tmp/op6xt-fstab
 mkdir -p "$work/vendor"
 if [ ! -f "$work/static.flags" ]; then cp "$flags" "$work/static.flags"; fi
+if [ ! -f "$work/static.prop.default" ]; then cp /prop.default "$work/static.prop.default"; fi
 mounted=0
 cleanup() { if [ "$mounted" = 1 ]; then umount "$work/vendor" || true; fi; }
 trap cleanup EXIT
@@ -23,13 +24,18 @@ else
   vendor=/dev/block/bootdevice/by-name/vendor$slot
   [ -b "$vendor" ] || vendor=/dev/block/by-name/vendor$slot
 fi
+# Recovery ships BusyBox blkid, which does not implement -s/-o.
+fs_type() {
+  blkid "$1" 2>/dev/null | sed -n 's/.*[[:space:]]TYPE="\([^"]*\)".*/\1/p' | head -n 1
+}
 data=""
 metadata=""
 userdata=/dev/block/bootdevice/by-name/userdata
-actual_fs=$(blkid -s TYPE -o value "$userdata" 2>/dev/null || true)
+actual_fs=$(fs_type "$userdata")
 if [ -b "$vendor" ]; then
-  if mount -t ext4 -o ro,noload "$vendor" "$work/vendor" ||
-     mount -t erofs -o ro "$vendor" "$work/vendor"; then
+  vendor_fs=$(fs_type "$vendor")
+  if { [ "$vendor_fs" = erofs ] && mount -t erofs -o ro "$vendor" "$work/vendor"; } ||
+     { [ "$vendor_fs" = ext4 ] && mount -t ext4 -o ro,noload "$vendor" "$work/vendor"; }; then
     mounted=1
     for f in "$work"/vendor/etc/fstab.qcom "$work"/vendor/etc/fstab.*; do
       [ -f "$f" ] || continue
@@ -70,11 +76,14 @@ if [ "$dynamic" = 1 ]; then
   for part in system vendor product system_ext odm; do
     block="/dev/block/mapper/$part$slot"
     [ -b "$block" ] || continue
-    fs=$(blkid -s TYPE -o value "$block" 2>/dev/null || true)
-    case "$fs" in erofs|ext4) ;; *) fs=ext4;; esac
-    ro=""
-    [ "$fs" != erofs ] || ro=";fsflags=ro;canbewiped=0"
-    printf '/%s %s %s flags=logical;slotselect;display="%s"%s\n' "$part" "$fs" "$part" "$part" "$ro" >> "$work/flags"
+    fs=$(fs_type "$block")
+    case "$fs" in
+      erofs|ext4) ;;
+      *) echo "OP6xT: unsupported or unreadable logical filesystem on $block"; exit 1;;
+    esac
+    # Use fstab v2: Process_Fstab invokes Prepare_Super_Volume for
+    # logical entries here, not for entries left over from twrp.flags.
+    printf '%s /%s %s ro wait,slotselect,logical,first_stage_mount\n' "$part" "$part" "$fs" >> "$work/recovery.fstab"
   done
   cp "$work/flags" "$flags"
 else
@@ -82,7 +91,7 @@ else
   for part in system vendor; do
     block="/dev/block/by-name/$part$slot"
     [ -b "$block" ] || continue
-    fs=$(blkid -s TYPE -o value "$block" 2>/dev/null || true)
+    fs=$(fs_type "$block")
     if [ "$fs" = erofs ]; then
       awk -v part="/$part" '$1==part {$2="erofs"; gsub(/;wipeingui/,""); $0=$0 ";fsflags=ro;canbewiped=0"} {print}' "$work/flags" > "$work/flags.next"
       mv "$work/flags.next" "$work/flags"

@@ -1,0 +1,258 @@
+#!/system/bin/sh
+# Shared OP6xT recovery installer. No writes in prepare mode.
+set -eu
+fail() { echo "OP6xT: $*" >&2; exit 1; }
+[ "$#" -ge 3 ] || fail "usage: $0 prepare TOOL RAMDISK BOOT OUTPUT | install TOOL RAMDISK BACKUP | current TOOL BACKUP | image TOOL IMAGE BACKUP"
+mode=$1
+tool=$2
+recovery=$3
+shift 3
+case "$tool" in /*) ;; *) fail "absolute tool path required";; esac
+[ -x "$tool" ] || fail "missing repacker"
+case "$mode" in
+    current) backup=$recovery;;
+    capture) case "$recovery" in /*) ;; *) fail "absolute output required";; esac; [ ! -e "$recovery" ] || fail "output already exists";;
+    *) case "$recovery" in /*) ;; *) fail "absolute input path required";; esac
+       [ -f "$recovery" ] && [ -s "$recovery" ] || fail "missing recovery ramdisk";;
+esac
+export PATCHVBMETAFLAG=false KEEPVERITY=true KEEPFORCEENCRYPT=true
+work=$(mktemp -d /tmp/op6xt-repack.XXXXXX) || fail "cannot create staging directory"
+trap 'rm -rf "$work"' EXIT
+op6xt_sha256() { result=$(sha256sum "$1") || return 1; printf '%s\n' "${result%% *}"; }
+list() { /system/bin/cpio -it < "$1"; }
+capture_current() (
+    set -eu
+    cd /
+    # The generator preserves the original, ROM-independent flags and props.
+    base=/tmp/op6xt-fstab
+    [ -s "$base/static.flags" ] && [ -s "$base/static.prop.default" ] ||
+        fail "missing pristine recovery configuration"
+    expected=$(awk '$2=="./system/etc/twrp.flags" {print $1}' /ramdisk-files.sha256sum)
+    [ -n "$expected" ] && [ "$(op6xt_sha256 "$base/static.flags")" = "$expected" ] ||
+        fail "pristine flags do not match build"
+    awk '$2!="./system/etc/twrp.flags"' /ramdisk-files.sha256sum > "$work/checksums" ||
+        fail "cannot read recovery checksums"
+    sha256sum --status -c "$work/checksums" ||
+        fail "running recovery files modified; boot a clean IMG first"
+    /system/bin/cpio -H newc -o < /ramdisk-files.txt > "$work/current.cpio" ||
+        fail "cannot capture recovery ramdisk"
+    "$tool" cpio "$work/current.cpio" \
+        "add 644 system/etc/twrp.flags $base/static.flags" \
+        "add 644 prop.default $base/static.prop.default" ||
+        fail "cannot restore pristine recovery configuration"
+    "$tool" compress=gzip "$work/current.cpio" "$work/current.cpio.gz" ||
+        fail "cannot compress captured recovery"
+)
+if [ "$mode" = capture ]; then
+    [ "$#" -eq 0 ] || fail "unexpected capture arguments"
+    capture_current || fail "recovery capture failed"
+    cp "$work/current.cpio.gz" "$recovery" || fail "cannot save capture"
+    exit 0
+elif [ "$mode" = current ]; then
+    [ "$#" -eq 0 ] || fail "unexpected current arguments"
+    capture_current || fail "recovery capture failed"
+    recovery="$work/current.cpio.gz"
+    mode=install
+    set -- "$backup"
+elif [ "$mode" = image ]; then
+    [ "$#" -le 1 ] || fail "unexpected image arguments"
+    mkdir "$work/input"
+    (cd "$work/input" && "$tool" unpack -n "$recovery") ||
+        fail "cannot unpack supplied recovery image"
+    recovery="$work/input/ramdisk.cpio"
+    [ -s "$recovery" ] || fail "supplied image has no ramdisk"
+    mode=install
+fi
+prepare() (
+    set -eu
+    original=$1
+    output=$2
+    stage=$(mktemp -d "$work/slot.XXXXXX") || exit 1
+    cd "$stage" || fail "cannot enter staging directory"
+    "$tool" unpack -n -h "$original" > unpack.log 2>&1 || { cat unpack.log; fail "unpack failed"; }
+    [ -s kernel ] && [ -s ramdisk.cpio ] && [ -s header ] || fail "missing boot components"
+    fmt=$(sed -n 's/^RAMDISK_FMT[[:space:]]*\[\([^]]*\)\].*/\1/p' unpack.log | head -n 1)
+    case "$fmt" in gzip|lzma|lz4|lz4_legacy|xz) ;; *) fail "unsupported original ramdisk format: $fmt";; esac
+    # Keep kernel, embedded DTB, header and other components byte-for-byte.
+    for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
+        [ ! -e "$f" ] || op6xt_sha256 "$f" > "$f.expected" || fail "cannot hash $f"
+    done
+    "$tool" decompress ramdisk.cpio original.cpio || fail "cannot decompress original ramdisk"
+    "$tool" decompress "$recovery" recovery.cpio || fail "cannot decompress recovery ramdisk"
+    list original.cpio > original.list || fail "cannot list original ramdisk"
+    list recovery.cpio > recovery.list || fail "cannot list recovery ramdisk"
+    grep -qx 'system/bin/recovery' recovery.list || fail "not an OrangeFox/TWRP recovery ramdisk"
+    grep -E '^first_stage_ramdisk(/|$)' original.list | sort > first-stage.list || true
+    if "$tool" cpio recovery.cpio "exists first_stage_ramdisk"; then
+        "$tool" cpio recovery.cpio "rm -r first_stage_ramdisk" || fail "cannot clear foreign first-stage files"
+    fi
+    if [ ! -s first-stage.list ]; then
+        # Verified stock OxygenOS releases can use SAR without a
+        # first_stage_ramdisk. It also contains system/bin/recovery. Only
+        # accept this known official stock boot image after an exact digest
+        # check; never infer stock status merely from OS version or props.
+        original_boot_hash=$(op6xt_sha256 "$original") || fail "cannot hash original boot"
+        case "$original_boot_hash" in
+          2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9)
+            grep -Eq '^os_version=9\.' header || fail "stock OOS9 header mismatch"
+            echo "OP6xT: verified OxygenOS 9.0.17 (fajita) stock SAR ramdisk"
+            ;;
+          8682a1565d30bbec07d897a7a14c94302973789325cde99707b57f6d45c60bfc)
+            grep -Eq '^os_version=10\.' header || fail "stock OOS10 header mismatch"
+            echo "OP6xT: verified OxygenOS 10.3.12 (fajita) stock SAR ramdisk"
+            ;;
+          72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933)
+            grep -qx 'os_version=11.0.0' header || fail "stock OOS11 header mismatch"
+            echo "OP6xT: verified OxygenOS 11.1.2.2 (fajita) stock SAR ramdisk"
+            ;;
+          *)
+            # Keep the existing legacy 8/9 path, but do not allow an
+            # overwritten or unverified Android 10+ image.
+            if grep -Eq '^cmdline=.*androidboot.super_partition=' header ||
+               grep -Eq '^(twres|system/bin/recovery|ramdisk-files.txt)$' original.list ||
+               ! grep -Eq '^os_version=(8|9)\.' header; then
+                fail "original Android first_stage_ramdisk missing; restore verified ROM boot image first"
+            fi
+            echo "OP6xT: legacy boot image without first_stage_ramdisk"
+            ;;
+        esac
+    else
+        grep -Eq '^first_stage_ramdisk/(system/etc/)?fstab\.[A-Za-z0-9._-]+$' first-stage.list ||
+            fail "missing first-stage fstab"
+        # Obtain each entry's exact type, mode and owner from magiskboot.
+        # Reject special nodes, non-root ownership and unsafe paths.
+        : > entry-list
+        while IFS= read -r entry; do
+            case "$entry" in *[!A-Za-z0-9_./-]*|*/../*|*/..|*/./*|*/.|*//*)
+                fail "unsupported first-stage path: $entry";;
+            esac
+            parent=${entry%/*}
+            [ "$parent" != "$entry" ] || parent=
+            meta=$("$tool" cpio original.cpio "ls /$parent" |
+                awk -F '\t' -v name="$entry" '$NF==name {print $1 " " $2 " " $3}')
+            set -- $meta
+            [ "$#" -eq 3 ] && [ "$2" = 0 ] && [ "$3" = 0 ] ||
+                fail "unsupported ownership or missing entry: $entry"
+            perm=$1
+            case "$perm" in d?????????|-?????????) ;; *) fail "unsupported first-stage entry type: $entry";; esac
+            octal=$(printf '%s\n' "$perm" | awk '{
+                if(length($0)!=10 || substr($0,2) ~ /[^rwx-]/) exit 1
+                printf "%d%d%d", (substr($0,2,1)=="r")*4+(substr($0,3,1)=="w")*2+(substr($0,4,1)=="x"),
+                (substr($0,5,1)=="r")*4+(substr($0,6,1)=="w")*2+(substr($0,7,1)=="x"),
+                (substr($0,8,1)=="r")*4+(substr($0,9,1)=="w")*2+(substr($0,10,1)=="x")
+            }') || fail "unsupported first-stage permissions: $entry"
+            case "$perm" in
+                d*) printf 'mkdir %s %s\n' "$octal" "$entry" >> entry-list;;
+                -*) dest="file.$(wc -l < entry-list)"
+                    "$tool" cpio original.cpio "extract $entry $dest" || fail "cannot extract $entry"
+                    [ -f "$dest" ] || fail "missing extracted $entry"
+                    printf 'add %s %s %s\n' "$octal" "$entry" "$dest" >> entry-list;;
+            esac
+        done < first-stage.list
+        set --
+        while IFS= read -r entry; do set -- "$@" "$entry"; done < entry-list
+        "$tool" cpio recovery.cpio "$@" || fail "cannot merge first-stage ramdisk"
+        list recovery.cpio | grep -E '^first_stage_ramdisk(/|$)' | sort > merged.list
+        cmp first-stage.list merged.list || fail "first-stage entry list mismatch"
+        while read -r action perm entry dest; do
+            [ "$action" != add ] || {
+                "$tool" cpio recovery.cpio "extract $entry verify-file" || fail "cannot verify $entry"
+                cmp "$dest" verify-file || fail "first-stage bytes changed: $entry"
+                rm -f verify-file
+            }
+        done < entry-list
+    fi
+    # Reuse the ROM's original compression format, not a guessed kernel feature.
+    "$tool" "compress=$fmt" recovery.cpio ramdisk.cpio || fail "cannot compress merged ramdisk"
+    "$tool" repack -n "$original" "$output" || fail "cannot repack boot"
+    [ -s "$output" ] || fail "empty output"
+    [ "$(stat -c %s "$output")" -le 67108864 ] || fail "boot exceeds 64 MiB"
+    mkdir verify || fail "cannot create verification directory"
+    cd verify || fail "cannot enter verification directory"
+    "$tool" unpack -n -h "$output" > unpack.log 2>&1 || fail "cannot unpack result"
+    for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
+        if [ -f "../$f.expected" ]; then
+            [ -f "$f" ] && [ "$(op6xt_sha256 "$f")" = "$(cat "../$f.expected")" ] || fail "boot component changed: $f"
+        else
+            [ ! -e "$f" ] || fail "unexpected new boot component: $f"
+        fi
+    done
+    actual=$(op6xt_sha256 ramdisk.cpio) || fail "cannot hash packed ramdisk"
+    expected=$(op6xt_sha256 ../ramdisk.cpio) || fail "cannot hash staged ramdisk"
+    [ "$actual" = "$expected" ] || fail "packed ramdisk mismatch"
+    echo "OP6xT: verified merged boot $output"
+)
+case "$mode" in
+prepare)
+    [ "$#" -eq 2 ] || fail "prepare requires BOOT OUTPUT"
+    case "$1:$2" in /*:/*) ;; *) fail "absolute boot/output paths required";; esac
+    [ ! -e "$2" ] || fail "output already exists"
+    prepare "$1" "$2" || fail "boot preparation failed"
+    ;;
+install)
+    [ "$#" -le 1 ] || fail "unexpected install arguments"
+    backup=${1:-}
+    case "$(getprop ro.boot.project_name):$(getprop ro.boot.project_codename)" in
+        17819:|17819:enchilada|:enchilada|18801:|18801:fajita|:fajita) ;;
+        *) fail "unsupported or conflicting OnePlus identity";;
+    esac
+    case "$(getprop ro.boot.slot_suffix)" in _a) slots="_b _a";; _b) slots="_a _b";; *) fail "invalid active slot";; esac
+    # Complete preparation for both slots before changing any boot partition.
+    for slot in $slots; do
+        block="/dev/block/by-name/boot$slot"
+        [ -b "$block" ] || fail "missing $block"
+        dd if="$block" of="$work/original$slot.img" bs=1048576 || fail "backup failed"
+        limit=$(blockdev --getsize64 "$block") || fail "cannot determine boot size"
+        [ "$(stat -c %s "$work/original$slot.img")" = "$limit" ] || fail "short backup"
+        prepare "$work/original$slot.img" "$work/prepared$slot.img" || fail "preflight $slot failed"
+        size=$(stat -c %s "$work/prepared$slot.img")
+        [ "$size" -gt 0 ] && [ "$size" -le "$limit" ] || fail "boot image exceeds partition"
+        truncate -s "$limit" "$work/prepared$slot.img" || fail "cannot pad boot image"
+    done
+    # Optional persistent backups (GUI setting), before any write.
+    if [ -n "$backup" ]; then
+        case "$backup" in /data/*|/sdcard/*|/emmc/*|/usb*/*) ;; *) fail "unsupported backup path";; esac
+        [ ! -e "$backup" ] || fail "backup directory already exists"
+        mkdir -p "$backup" || fail "cannot create persistent backup directory"
+        for slot in $slots; do
+            cp "$work/original$slot.img" "$backup/boot$slot.img" ||
+                fail "cannot save backup $slot"
+            cmp "$work/original$slot.img" "$backup/boot$slot.img" ||
+                fail "backup verification failed"
+        done
+        sync || fail "cannot sync backups"
+        echo "OP6xT: original boot backups saved to $backup"
+    fi
+    for slot in $slots; do
+        original_hash=$(op6xt_sha256 "$work/original$slot.img") || fail "cannot hash original boot$slot"
+        live_hash=$(op6xt_sha256 "/dev/block/by-name/boot$slot") || fail "cannot hash live boot$slot"
+        [ "$original_hash" = "$live_hash" ] || fail "boot$slot changed since preflight"
+        op6xt_sha256 "$work/prepared$slot.img" > "$work/prepared$slot.sha256" || fail "cannot hash staged boot"
+        printf '%s\n' "$original_hash" > "$work/original$slot.sha256"
+    done
+    written=""
+    for slot in $slots; do
+        block="/dev/block/by-name/boot$slot"
+        written="$written $slot"
+        if ! blockdev --setrw "$block" ||
+           ! dd if="$work/prepared$slot.img" of="$block" bs=1048576 ||
+           ! sync ||
+           ! actual=$(op6xt_sha256 "$block") ||
+           [ "$actual" != "$(cat "$work/prepared$slot.sha256")" ]; then
+            echo "OP6xT: boot write failed; restoring original images" >&2
+            for restore in $written; do
+                path="/dev/block/by-name/boot$restore"
+                if ! dd if="$work/original$restore.img" of="$path" bs=1048576 ||
+                   ! sync || ! actual=$(op6xt_sha256 "$path") ||
+                   [ "$actual" != "$(cat "$work/original$restore.sha256")" ]; then
+                    trap - EXIT
+                    fail "rollback failed for $restore; backups retained in $work"
+                fi
+            done
+            fail "boot write failed; originals restored"
+        fi
+        echo "OP6xT: verified boot$slot"
+    done
+    ;;
+*) fail "unknown mode";;
+esac
