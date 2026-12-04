@@ -4,7 +4,7 @@ import tempfile, subprocess, sys, json, hashlib
 root=Path(sys.argv[1]).resolve()
 recipe=Path(__file__).resolve().parent
 projects=('bootable/recovery','system/core','system/vold','system/security','system/update_engine','vendor/recovery','device/qcom/twrp-common')
-extras={'bootable/recovery':['gui/progressbar.cpp','gui/theme/portrait_hdpi/themes/styles/Dark.xml','minuitwrp/graphics_utils.cpp','minuitwrp/truetype.cpp'],
+extras={'bootable/recovery':['gui/progressbar.cpp','gui/theme/common/languages/en.xml','gui/theme/common/languages/pl_PL.xml','gui/theme/portrait_hdpi/themes/styles/Dark.xml','minuitwrp/graphics_utils.cpp','minuitwrp/truetype.cpp'],
         'system/security':['keystore2/Android.bp']}
 marker=root/'bootable/recovery/.op6xt-legacy-pie-stage.json'
 tracked=json.loads(marker.read_text())

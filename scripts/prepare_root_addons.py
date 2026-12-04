@@ -95,7 +95,29 @@ def normalize_layout(s):
     assert {a.text for a in root_group.findall("listitem/action")} == {"mod_magisk", "mod_unmagisk", "mod_apatch", "mod_unapatch"}
     return s
 
+def clarify_missing_addons(root):
+    languages = Path(root) / "bootable/recovery/gui/theme/common/languages"
+    # The existing three-line missing-file screen is shared by Fox add-ons.
+    # Preserve the upstream wording in other languages, which already
+    # instructs the user to reinstall the recovery ZIP.
+    messages = {
+        "en.xml": ("Add-on file is missing.", "Reinstall the OrangeFox ZIP", "to restore the add-on files."),
+        "pl_PL.xml": ("Brakuje pliku dodatku.", "Zainstaluj ponownie ZIP OrangeFox,", "aby odtworzyć pliki dodatków."),
+    }
+    for filename, lines in messages.items():
+        p = languages / filename
+        source = p.read_text(encoding="utf-8")
+        for i, line in enumerate(lines, 1):
+            pattern = rf'(<string name="fox_files_not_exist_{i}">)[^<]*(</string>)'
+            source, count = re.subn(pattern, lambda m: m[1]+line+m[2], source)
+            if count != 1:
+                raise ValueError(f"Missing add-on message: {filename}, {i}")
+        ET.fromstring(source)
+        p.write_text(source, encoding="utf-8", newline="\n")
+
+
 def apply(root):
+    clarify_missing_addons(root)
     theme = Path(root) / "bootable/recovery/gui/theme/portrait_hdpi/pages/advanced.xml"
     s = transform(theme.read_text(encoding="utf-8"))
     theme.write_text(s, encoding="utf-8", newline="\n")
