@@ -14,7 +14,7 @@ def replace(file, old, new):
 
 replace("Android.mk", "ifeq ($(PRODUCT_USE_DYNAMIC_PARTITIONS),true)\n    LOCAL_CFLAGS += -DPRODUCT_USE_DYNAMIC_PARTITIONS=1",
         "ifeq ($(ORANGEFOX_UNIFIED),1)\n    LOCAL_CFLAGS += -DPRODUCT_USE_DYNAMIC_PARTITIONS=1\nendif\nifeq ($(PRODUCT_USE_DYNAMIC_PARTITIONS),true)\n    LOCAL_CFLAGS += -DPRODUCT_USE_DYNAMIC_PARTITIONS=1")
-if 'bool op6xt_dynamic = PartitionManager.Get_Super_Status();' not in (root / "twrp.cpp").read_text():
+if '// OP6xT diagnostic startup' not in (root / "twrp.cpp").read_text() and 'bool op6xt_dynamic = PartitionManager.Get_Super_Status();' not in (root / "twrp.cpp").read_text():
     replace("twrp.cpp", "TWFunc::Set_Sbin_Dir_Executable_Flags();", """TWFunc::Set_Sbin_Dir_Executable_Flags();
     TWFunc::RunFoxScript("/system/bin/runatboot.sh", "");
     if (TWFunc::Fox_Property_Get("orangefox.op6xt.device").empty()) {
@@ -29,7 +29,8 @@ if 'bool op6xt_dynamic = PartitionManager.Get_Super_Status();' not in (root / "t
         return -1;
     }
     property_set("fox_dynamic_device", op6xt_dynamic ? "1" : "0");""")
-replace("twrp.cpp", '    bool op6xt_dynamic = PartitionManager.Get_Super_Status();',
+if "// OP6xT diagnostic startup" not in (root / "twrp.cpp").read_text():
+    replace("twrp.cpp", '    bool op6xt_dynamic = PartitionManager.Get_Super_Status();',
         """    if (TWFunc::Fox_Property_Get("orangefox.op6xt.block_aliases_ready") != "1") {
         LOGERR("OP6xT: physical partition aliases unavailable or conflicting\\n");
         return -1;
@@ -39,7 +40,8 @@ replace("twrp.cpp", "// Load default values to set DataManager constants and han
         """// Reapply hardware identity after upstream unified codename selection.
     TWFunc::RunFoxScript("/system/bin/runatboot.sh", "");
     // Load default values to set DataManager constants and handle ifdefs""")
-replace("twrp.cpp", '\tprintf("=> Processing %s\\n", fstab_filename.c_str());',
+if "// OP6xT diagnostic startup" not in (root / "twrp.cpp").read_text():
+    replace("twrp.cpp", '\tprintf("=> Processing %s\\n", fstab_filename.c_str());',
         """    if (op6xt_dynamic) PartitionManager.Setup_Super_Devices();
     unlink("/tmp/op6xt-recovery.fstab");
     TWFunc::RunFoxScript("/system/bin/op6xt-fstab.sh", op6xt_dynamic ? "1" : "0");

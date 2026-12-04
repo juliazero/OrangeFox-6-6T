@@ -15,12 +15,27 @@ mkdir -p "$work/vendor"
 if [ ! -f "$work/static.flags" ]; then cp "$flags" "$work/static.flags"; fi
 if [ ! -f "$work/static.prop.default" ]; then cp /prop.default "$work/static.prop.default"; fi
 mounted=0
-cleanup() { if [ "$mounted" = 1 ]; then umount "$work/vendor" || true; fi; }
+system_mounted=0
+cleanup() {
+  if [ "$system_mounted" = 1 ]; then umount "$work/system" || true; fi
+  if [ "$mounted" = 1 ]; then umount "$work/vendor" || true; fi
+}
+fail() { echo "OP6xT: $*; starting diagnostic recovery"; exit 1; }
+warn() { echo "OP6xT: $*; partition omitted"; setprop orangefox.op6xt.fs_warning 1; }
+mount_ro() {
+  case "$1" in
+    ext4) mount -t ext4 -o ro,noload "$2" "$3";;
+    erofs|squashfs) mount -t "$1" -o ro "$2" "$3";;
+    *) return 1;;
+  esac
+}
 trap cleanup EXIT
 if [ "$dynamic" = 1 ]; then
   vendor=/dev/block/mapper/vendor$slot
-  [ -b "/dev/block/mapper/system$slot" ] && [ -b "$vendor" ] || { echo "OP6xT: logical system/vendor mapping failed"; exit 1; }
+  system=/dev/block/mapper/system$slot
+  [ -b "$system" ] && [ -b "$vendor" ] || fail "logical system/vendor mapping failed"
 else
+  system=/dev/block/by-name/system$slot
   vendor=/dev/block/bootdevice/by-name/vendor$slot
   [ -b "$vendor" ] || vendor=/dev/block/by-name/vendor$slot
 fi
@@ -31,12 +46,21 @@ fs_type() {
 data=""
 metadata=""
 userdata=/dev/block/bootdevice/by-name/userdata
+[ -b "$userdata" ] || fail "userdata block device unavailable"
 actual_fs=$(fs_type "$userdata")
+# An empty probe can be a new filesystem or metadata-encrypted userdata.
+# A positive unsupported type must never be treated as ext4/F2FS.
+case "$actual_fs" in ''|ext4|f2fs) ;; *) fail "unsupported userdata filesystem: $actual_fs";; esac
+[ -b "$system" ] && [ -b "$vendor" ] || fail "required ROM partitions unavailable"
+mkdir -p "$work/system"
+system_fs=$(fs_type "$system")
+mount_ro "$system_fs" "$system" "$work/system" || fail "cannot read system ($system_fs)"
+system_mounted=1
+umount "$work/system" || fail "cannot unmount system probe"
+system_mounted=0
 if [ -b "$vendor" ]; then
   vendor_fs=$(fs_type "$vendor")
-  if { [ "$vendor_fs" = squashfs ] && mount -t squashfs -o ro "$vendor" "$work/vendor"; } ||
-     { [ "$vendor_fs" = erofs ] && mount -t erofs -o ro "$vendor" "$work/vendor"; } ||
-     { [ "$vendor_fs" = ext4 ] && mount -t ext4 -o ro,noload "$vendor" "$work/vendor"; }; then
+  if mount_ro "$vendor_fs" "$vendor" "$work/vendor"; then
     mounted=1
     for f in "$work"/vendor/etc/fstab.qcom "$work"/vendor/etc/fstab.*; do
       [ -f "$f" ] || continue
@@ -44,6 +68,8 @@ if [ -b "$vendor" ]; then
       metadata=$(awk '$1 !~ /^#/ && $2=="/metadata" && $3=="ext4" && $1 ~ /^\/dev\/block\/(bootdevice\/)?by-name\/(logdump|metadata)$/ {print $1 " /metadata ext4 noatime,nosuid,nodev wait,check"; exit}' "$f")
       [ -z "$data" ] || break
     done
+  else
+    fail "cannot read vendor ($vendor_fs)"
   fi
 fi
 if [ -n "$data" ]; then
@@ -80,7 +106,7 @@ if [ "$dynamic" = 1 ]; then
     fs=$(fs_type "$block")
     case "$fs" in
       erofs|squashfs|ext4) ;;
-      *) echo "OP6xT: unsupported or unreadable logical filesystem on $block"; exit 1;;
+      *) warn "unsupported or unreadable logical filesystem on $block"; continue;;
     esac
     # Use fstab v2: Process_Fstab invokes Prepare_Super_Volume for
     # logical entries here, not for entries left over from twrp.flags.
@@ -100,4 +126,9 @@ else
   done
   cp "$work/flags" "$flags"
 fi
-cp "$work/recovery.fstab" /tmp/op6xt-recovery.fstab
+cleanup
+mounted=0
+system_mounted=0
+trap - EXIT
+cp "$work/recovery.fstab" /tmp/op6xt-recovery.fstab.new
+mv /tmp/op6xt-recovery.fstab.new /tmp/op6xt-recovery.fstab
