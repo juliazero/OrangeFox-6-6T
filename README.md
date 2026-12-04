@@ -12,6 +12,8 @@ This is an unofficial build, based on [Wishmasterflo/ofox_fajita](https://github
 - Automatic PIN/password detection and support for 3×3 through 6×6 unlock patterns where supported by the installed ROM.
 - CPU-only ARM64 NEON rendering and asynchronous DRM presentation, targeting 60 FPS. Time-based kinetic scrolling; synchronous 30 FPS fallback if asynchronous commits are unavailable.
 - Backup and restore checks, MTP, and optional Magisk and APatch install/uninstall add-ons.
+- Complete, slot-specific retrofit Super backups with mandatory SHA-256 verification before and after restore.
+- Automatic backup names use the detected ROM name and release version when available.
 
 ## Downloads
 
@@ -37,6 +39,21 @@ Back up important data and the boot images for both slots before installing. An 
 
 Do **not** flash the temporary-boot IMG directly to the boot partition. The installer repacks the ROM boot images instead. Installing recovery can overwrite an existing root installation; reinstall root separately if required. The installer does not format userdata, modify DTBO, or convert the partition layout. Switching between ROMs with different userdata encryption requirements may require a separate ROM-specific clean installation.
 
+## Retrofit Super backups
+
+On a supported retrofit dynamic layout, select **Super (slot A/B)** in Backup. It includes the complete physical system, vendor and odm images for the currently booted slot, including logical partition metadata. A typical 6T backup uses 3984 MiB. There is no separate Super format or raw Super flash option.
+
+To restore, select the complete Super group on its original slot, while the retrofit layout is still recognized. Restore Super separately from boot, data and other partitions. All three raw images must have matching SHA-256 sidecars. Recovery verifies them before unmapping the logical partitions, claims all three physical devices exclusively, and verifies each image again after writing. Reboot recovery before any further recovery operation. An interrupted or failed write is not atomic; retry from recovery before booting Android.
+
+For automation:
+
+```sh
+adb shell twrp backup U
+adb shell twrp restore /path/to/backup U
+```
+
+Backup names use the installed ROM's verified identity, e.g. `2026-12-04--17-24-15_Evolution_X_12.3`. If a reliable release version is unavailable, the name omits the version rather than using a generic build ID.
+
 ## Compatibility and validation
 
 The following summarizes testing on a physical OnePlus 6T. Earlier results are not automatically a guarantee for every ROM version or subsequent build.
@@ -46,7 +63,7 @@ The following summarizes testing on a physical OnePlus 6T. Earlier results are n
 | OxygenOS 9 | Legacy FBE path tested in development; final candidate regression pending. |
 | OxygenOS 10 | FBE, MTP and backup/restore tested in earlier candidates; final candidate regression pending. |
 | OxygenOS 11.1.2.2 | Password, PIN, pattern, MTP, backup/restore and full OTA tested in earlier candidates. V59 4.9 renderer and recovery boot verified. Native legacy userdata regression on V59 pending. |
-| Evolution X 17 / Android 17 (12.3, 2026-10-29) | V59: FBE, 6×6 pattern, full A→B OTA, automatic recovery reinstallation, Android boot and installed recovery boot verified. |
+| Evolution X 17 / Android 17 (12.3, 2026-10-29) | V59: FBE, 6×6 pattern, full A→B OTA, automatic recovery reinstallation, Android boot and installed recovery boot verified. V62: ROM release detection, complete Super backup/restore and invalid-backup rejection verified. |
 | OnePlus 6 (enchilada) | Supported by device detection and packaging; no physical validation yet. |
 | OxygenOS 8 and other untested legacy firmware | Not supported as a validated FBE configuration. |
 

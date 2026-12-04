@@ -8,6 +8,9 @@ def patch(s,a,b):
     if s.count(a)!=1:raise ValueError(a)
     return s.replace(a,b,1)
 s=cpp.read_text()
+# The release-label stage extends the completed identity transformation.
+if 'const string label = version.empty() ? custom : custom + " " + version;' in s and 'orangefox.op6xt.rom_version' in sh.read_text():
+    sys.exit(0)
 a=s.find('const int sdk_asize=11;'); b=s.index('\n}',a) if a>=0 else -1
 
 new='''   switch (sdk) {

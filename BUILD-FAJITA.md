@@ -31,6 +31,7 @@ The sync helper fetches the OrangeFox 12.1 branch. Source transformations valida
 - `scripts/prepare_unified.py` handles layout, boot image installation and the recovery UI. The retrofit and OTA helpers implement dynamic partition handling, payload-backed missing stock partitions and selected-slot recovery reinstallation.
 - `scripts/prepare_legacy_runtime.py` and `scripts/install_legacy_runtime.py` stage verified stock crypto profiles. No vendor SPL is fabricated, and unsupported legacy profiles fail closed.
 - `scripts/prepare_cpu_rendering.py` stages the CPU NEON renderer, frame scheduling, scoped CPU affinity, kinetic scrolling and synchronized asynchronous DRM scanout.
+- The Super backup/restore stages register the complete slot-specific retrofit group, require SHA-256 sidecars and restore using exclusive block access with readback verification. ROM version detection reads distribution-specific installed build properties.
 - Root add-ons are fetched from pinned official release assets, checked by SHA-256, and packaged without automatic root installation.
 - The packager verifies boot header v1 IDs, kernel LZMA support, 64 MiB image limits and the legacy runtime. Both images contain the same ramdisk. The installer checks both slots before writing and verifies boot image readback. A two-slot write is not atomic; keep independent backups.
 
