@@ -1,5 +1,7 @@
 Unified unofficial OrangeFox R12.0 for OnePlus 6 (enchilada) and OnePlus 6T (fajita).
 
+This update fixes repeat installation of OrangeFox on verified stock OxygenOS SAR boot images. The installer now recognizes already-installed OP6xT recovery while checking the original stock kernel, DTB and normalized boot header. Offline regression passed for OxygenOS 9, 10 and 11; physical ZIP reinstall validation is pending.
+
 - One installer for both devices, preserving the ROM kernel and native first-stage ramdisk.
 - Native A/B and retrofit dynamic partitions, full payload OTA and automatic recovery reinstallation.
 - Verified OxygenOS 9/10/11 encryption profiles; stock Format Data defaults to EXT4 for recognized profiles.

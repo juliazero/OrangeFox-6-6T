@@ -89,11 +89,29 @@ prepare() (
         "$tool" cpio recovery.cpio "rm -r first_stage_ramdisk" || fail "cannot clear foreign first-stage files"
     fi
     if [ ! -s first-stage.list ]; then
-        # Verified stock OxygenOS releases can use SAR without a
-        # first_stage_ramdisk. It also contains system/bin/recovery. Only
-        # accept this known official stock boot image after an exact digest
-        # check; never infer stock status merely from OS version or props.
+        # Stock SAR boot images have no first_stage_ramdisk. After an
+        # OrangeFox installation the full boot digest necessarily changes.
+        # Recognize the original stock image OR an existing OP6xT recovery
+        # with the exact unchanged stock kernel, DTB and normalized header.
+        # Never accept a missing first-stage ramdisk based on OS version alone.
         original_boot_hash=$(op6xt_sha256 "$original") || fail "cannot hash original boot"
+        if grep -qx 'system/bin/recovery' original.list &&
+           grep -qx 'system/bin/op6xt-repack.sh' original.list &&
+           grep -qx 'ramdisk-files.txt' original.list &&
+           grep -qx 'ramdisk-files.sha256sum' original.list &&
+           grep -qx 'twres' original.list &&
+           [ -s kernel_dtb ] && [ ! -e second ] && [ ! -e dtb ] &&
+           [ ! -e extra ] && [ ! -e recovery_dtbo ]; then
+            stock_components="$(cat kernel.expected):$(cat kernel_dtb.expected):$(cat header.expected)"
+            case "$stock_components" in
+              a7ac2197e083c4ae30fb766b05f85786ebc3bb5a20bdc0ecddd2379ec968ab64:212bebb25233b7bbf93c8b8972c4cb9269b9d2a40b00c4c4242ee86e0f03ce5f:c02fc9714415f0389e367c4ed0a2d681ddf29c591feeb4337b52cc23f60958e1)
+                original_boot_hash=2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9;;
+              c3ad035cc9c651aef5b2700c13eb7026036e17ff51852d53c4bee57afe8950a0:3bba6b3703d15fa271572c2db436bfcb87e64f0207243e2871f3f3ff25c501f9:420573c09ad598ab6516d2adf42ad203681eeab64812315f4bb485f42933c882)
+                original_boot_hash=8682a1565d30bbec07d897a7a14c94302973789325cde99707b57f6d45c60bfc;;
+              5bd8e93624fb8a630e50ca2b4245a997c4d2762ce32b4f5e3befd3e7b42cc4ad:d26aea8a0c0ee45c65feebbd9492c9c46366c4957d121522b70125eb049d82a0:29ed7155fc3043dd42f844e29ad349cc6ad933548b15f94d8c980e65b7d9cb70)
+                original_boot_hash=72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933;;
+            esac
+        fi
         case "$original_boot_hash" in
           2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9)
             grep -Eq '^os_version=9\.' header || fail "stock OOS9 header mismatch"
