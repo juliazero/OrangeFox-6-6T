@@ -48,4 +48,17 @@ static bool retrievePieKm4Blob(const std::string& blob, const std::string& app_i
     p.write_text(s,encoding='utf-8',newline='\n')
     state[rel]=sha(s)
     marker.write_text(json.dumps(state,indent=2)+'\n')
-print('Stock Pie DE source stage verified')
+# Also support an existing, genuinely unprotected CE key on stock OOS 9.
+# Retain the HAL's authorization and GCM checks and the CE policy reference check.
+s=p.read_text()
+assert state[rel]==sha(s),'Unexpected staged source'
+for old,new in (("    // Only the two existing stock Pie DE keys are eligible. No CE key,\n    // credential, policy migration or key upgrade is authorized by this branch.","    // Existing stock Pie keys without a credential use the original KM4 blob.\n    // The HAL enforces its authorization parameters and GCM integrity. Authenticated\n    // CE keys still require their existing Gatekeeper/synthetic-password path."),
+                ("        (dir == \"/data/unencrypted/key\" || dir == \"/data/misc/vold/user_keys/de/0\") &&","        (dir == \"/data/unencrypted/key\" || dir == \"/data/misc/vold/user_keys/de/0\" ||\n         dir == \"/data/misc/vold/user_keys/ce/0/current\") &&")):
+    if new not in s:
+        if s.count(old)!=1:
+            raise SystemExit('Unexpected Pie default key anchor')
+        s=s.replace(old,new,1)
+p.write_text(s,encoding='utf-8',newline='\n')
+state[rel]=sha(s)
+marker.write_text(json.dumps(state,indent=2)+'\n')
+print('Stock Pie default key source stage verified')
