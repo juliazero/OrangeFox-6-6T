@@ -148,7 +148,8 @@ replace("partitionmanager.cpp", """return access(Get_Super_Partition().c_str(), 
 replace("partitionmanager.cpp", """if (Get_Super_Status()) {
 \t\tSetup_Super_Devices();
 \t}""", """// OP6xT mapped validated logical partitions before selecting fstab.""")
-replace("partitionmanager.cpp", """if (Get_Super_Status())
+if '// Native super and the validated retrofit group have different backup layouts.' not in (root / "partitionmanager.cpp").read_text():
+    replace("partitionmanager.cpp", """if (Get_Super_Status())
 \t\t\tSetup_Super_Partition();""", """// Do not offer raw super backup/flash on multi-block retrofit layouts.
         if (Get_Super_Partition() == "/dev/block/by-name/super")
             Setup_Super_Partition();""")
@@ -648,7 +649,8 @@ apply_retrofit(root.parent.parent)
 print("Unified recovery source patches applied.")
 
 # ORS parser takes the restore folder before the partition selection.
-replace("orscmd/orscmd.cpp", 'printf("  restore <SDCRBAEM> [backupname]\\n");',
+if 'restore <backupname-or-path> [SDCRBAEM' not in (root / "orscmd/orscmd.cpp").read_text():
+    replace("orscmd/orscmd.cpp", 'printf("  restore <SDCRBAEM> [backupname]\\n");',
         'printf("  restore <backupname-or-path> [SDCRBAEM]\\n");')
 
 import subprocess

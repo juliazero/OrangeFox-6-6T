@@ -41,7 +41,8 @@ change('bootable/recovery/partition.cpp','''    if (TWFunc::Fox_Property_Get("or
                      Current_File_System.c_str(), MS_RDONLY | MS_NOATIME, opts) == 0;
     }
 ''','',True)
-change('bootable/recovery/orscmd/orscmd.cpp','printf("  restore <SDCRBAEM> [backupname]\\n");','printf("  restore <backupname-or-path> [SDCRBAEM]\\n");')
+if 'restore <backupname-or-path> [SDCRBAEM' not in (root/'bootable/recovery/orscmd/orscmd.cpp').read_text():
+ change('bootable/recovery/orscmd/orscmd.cpp','printf("  restore <SDCRBAEM> [backupname]\\n");','printf("  restore <backupname-or-path> [SDCRBAEM]\\n");')
 for rel in ('bootable/recovery/partition.cpp','bootable/recovery/partitionmanager.cpp'):
  if 'orangefox.op6xt.pie_rw_test' in updates.get(rel,(root/rel).read_text()):raise SystemExit('Diagnostic guard still present')
 for rel,s in updates.items():
