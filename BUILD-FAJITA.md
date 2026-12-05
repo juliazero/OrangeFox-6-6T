@@ -36,8 +36,18 @@ The sync helper fetches the OrangeFox 12.1 branch. Source transformations valida
 - Root add-ons are fetched from pinned official release assets, checked by SHA-256, and packaged without automatic root installation.
 - The packager verifies boot header v1 IDs, kernel LZMA support, 64 MiB image limits and the legacy runtime. Both images contain the same ramdisk. The installer checks both slots before writing and verifies boot image readback. A two-slot write is not atomic; keep independent backups.
 
-The build does not automatically publish a release or flash a phone. Local hardware diagnostics and development logs are excluded from Git.
+The normal build does not automatically publish a release or flash a phone. Local hardware diagnostics and development logs are excluded from Git.
 
 ## Validation scope
 
-See the [README](README.md#compatibility-and-validation). V64 passed a clean full local build in an independent source checkout. V65–V69 passed incremental compilation, both kernel image checks and unified ZIP verification. V69 source replay covers 71 upstream files, with byte-identical repeated staging. V69 diagnostic-mode lockscreen dismissal was physically verified on fajita. No physical enchilada test or GitHub Actions run of this final candidate has been completed.
+See the [README](README.md#compatibility-and-validation). V64 passed a clean full local build in an independent source checkout. V65–V75 passed incremental compilation, both kernel image checks and unified ZIP verification. V75 source replay covers 71 upstream files, with byte-identical repeated staging. V69 diagnostic-mode lockscreen dismissal was physically verified on fajita. No physical enchilada test has been completed. V73 passed the OOS 9 to 11 migration on EXT4. V75 passed fastbootd writes and readback on eight logical, physical and critical partitions; see the README for scope.
+
+## Release workflow
+
+Open Actions → Prepare OrangeFox release → Run workflow on the android-12.1 branch.
+
+- **version**: enter a version without a leading v, for example 1.0.0-beta.1 or 1.0.0. The release tag is v followed by the version. This is the distribution version, separate from the upstream OrangeFox R12.0 version displayed by recovery.
+- **action**: artifact (build only), draft (default, review before publication), or publish (create and publish after all checks).
+- **prerelease**: enabled by default for beta builds; disable for stable releases.
+
+The workflow calls the same build used for normal CI and verifies all three recovery images/archives against the SHA256SUMS manifest before creating a release at the exact built commit. Existing tags/releases are never overwritten. Update RELEASE-NOTES.md before a new release. A draft can be published later from GitHub Releases without rebuilding.

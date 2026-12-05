@@ -10,15 +10,17 @@ This is an unofficial build, based on [Wishmasterflo/ofox_fajita](https://github
 - Runtime device, ROM, storage layout and encryption detection; no separate device-specific ZIPs.
 - File-based encryption with validated OxygenOS 9/10/11 compatibility profiles and upstream decryption for newer Android ROMs.
 - Automatic PIN/password detection and support for 3×3 through 6×6 unlock patterns where supported by the installed ROM.
-- CPU-only ARM64 NEON rendering and asynchronous DRM presentation, targeting 60 FPS. Time-based kinetic scrolling; synchronous 30 FPS fallback if asynchronous commits are unavailable.
+- CPU-only ARM64 NEON rendering and asynchronous DRM presentation, targeting 60 FPS. Time-based kinetic scrolling; synchronous 30 FPS scanout on stock OxygenOS 9; fallback when asynchronous commits are unavailable.
 - Backup and restore checks, MTP, and optional Magisk and APatch install/uninstall add-ons.
 - Built-in diagnostic screen when required partition discovery fails; ADB and reboot controls remain available while normal install, wipe and decrypt actions are disabled.
 - Complete, slot-specific retrofit Super backups with mandatory SHA-256 verification before and after restore.
 - Automatic backup names use the detected ROM name and release version when available.
+- Fastbootd supports retrofit dynamic partition flashing and uses the existing Android Bootloader Interface driver on Windows.
+- Format Data defaults to EXT4 on recognized stock OxygenOS 9/10/11 profiles; custom ROM defaults are unchanged.
 
 ## Downloads
 
-Obtain the build artifacts from the [GitHub Actions workflow](../../actions/workflows/build.yml) or a published release when available.
+Obtain the build artifacts from the [GitHub Actions workflow](../../actions/workflows/build.yml) or the [Releases page](../../releases).
 
 | File | Purpose |
 | --- | --- |
@@ -64,11 +66,11 @@ The following summarizes testing on a physical OnePlus 6T. Earlier results are n
 
 | Configuration | Validation |
 | --- | --- |
-| OxygenOS 9.0.17 | V66: full OTA and automatic recovery reinstallation. V68: native 4.9.106 boot, DE and CE decryption (no credential and PIN), MTP and Format Data with active legacy crypto services. Earlier candidates also passed pattern, password and backup/restore. |
-| OxygenOS 10.3.12 | FBE, MTP and backup/restore passed on earlier candidates with the stock 4.9.179 kernel. Not retested on V69. |
-| OxygenOS 11.1.2.2 | Password, PIN, pattern, MTP, backup/restore and full OTA passed on earlier candidates, including the stock 4.9.227 kernel. V59 renderer and recovery boot verified. Not retested on V69. |
+| OxygenOS 9.0.17 | V66: full OTA and automatic recovery reinstallation. V68: native 4.9.106 boot, DE and CE decryption (no credential and PIN), MTP and Format Data with active legacy crypto services. Earlier candidates also passed pattern, password and backup/restore. V73: clean EXT4 format, FBE and successful migration to OxygenOS 11 without formatting. |
+| OxygenOS 10.3.12 | FBE, MTP and backup/restore passed on earlier candidates with the stock 4.9.179 kernel. Not fully retested on V75. |
+| OxygenOS 11.1.2.2 | Password, PIN, pattern, MTP, backup/restore and full OTA passed on earlier candidates, including the stock 4.9.227 kernel. V73: successful upgrade from OxygenOS 9 on EXT4, recovery boot and decryption with the original password. |
 | LineageOS 22.2 / Android 15 (official, 2026-12-01) | V66: full OTA, automatic recovery reinstallation, native recovery boot, ROM detection and FBE. |
-| crDroid 11.12 / Android 15 (2025-12-24) | V65/V66: SquashFS vendor support, native recovery boot, ROM detection and FBE with kernel 4.9, including KernelSU Next. Full OTA tested during development. |
+| crDroid 11.12 / Android 15 (2025-12-24) | V65/V66: SquashFS vendor support, native recovery boot, ROM detection and FBE with kernel 4.9, including KernelSU Next. Full OTA tested during development. V75: fastbootd logical vendor flash, physical and critical firmware flash, SHA-256 readback and recovery reboot verified. Earlier FBE results require a ROM-compatible userdata installation. |
 | DerpFest 17 / Android 17 | V63/V64: static A/B OTA, native recovery boot, ROM detection and FBE with pattern. |
 | Evolution X 17 / Android 17 (12.3, 2026-10-29) | V59: FBE, 6×6 pattern, full A→B OTA, automatic recovery reinstallation, Android boot and installed recovery boot. V63: ROM release detection, both-slot Super backup and inactive restore. V62: active restore and invalid-backup rejection. |
 | OnePlus 6 (enchilada) | Device detection and packaging support; no physical validation yet. |
@@ -76,7 +78,11 @@ The following summarizes testing on a physical OnePlus 6T. Earlier results are n
 
 On the OnePlus 6T, continuous file-manager scrolling on the integrated V59 build measured about **56 FPS on 4.9** and **54.5 FPS on 4.19**. These measurements are specific to the tested device and workloads, not a guarantee of a fixed 60 FPS.
 
-Full payload OTAs have been verified on the listed OxygenOS and custom ROM configurations. Incremental OTAs, legacy block OTAs and unusual partition layouts need additional testing. V69 diagnostic mode was tested on a physical 6T using a deliberately failing fstab generator: the diagnostic screen and ADB remained available, userdata was not mounted, and the screen-lock gesture worked. The unmodified production image was restored afterward. The synchronous DRM fallback is implemented but has not been exercised on the physical test device.
+Full payload OTAs have been verified on the listed OxygenOS and custom ROM configurations. Incremental OTAs, legacy block OTAs and unusual partition layouts need additional testing. V69 diagnostic mode was tested on a physical 6T using a deliberately failing fstab generator: the diagnostic screen and ADB remained available, userdata was not mounted, and the screen-lock gesture worked. The unmodified production image was restored afterward. Synchronous scanout on the stock Pie kernel was tested during development.
+
+## Fastbootd
+
+On a recognized dynamic layout, reboot to fastbootd and use `fastboot getvar is-userspace` to distinguish it from bootloader fastboot. Both use USB identity `18D1:D00D` on this project. V75 passed real flash and complete SHA-256 readback of `vendor_b`, `boot_b`, `dtbo_b`, `vbmeta_b`, `abl_b`, `tz_b`, `xbl_b` and `xbl_config_b` using their original contents on the physical 6T. This is not a bootloader downgrade test. Avoid writing raw physical backing partitions as though they were logical partitions.
 
 ## Building
 

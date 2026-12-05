@@ -1,5 +1,13 @@
 name: Build OrangeFox OP6 series
 on:
+  workflow_call:
+    inputs:
+      static_analysis:
+        type: boolean
+        default: false
+    outputs:
+      artifact_name:
+        value: ${{ jobs.build.outputs.artifact_name }}
   workflow_dispatch:
     inputs:
       static_analysis:
@@ -18,6 +26,8 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
+    outputs:
+      artifact_name: OrangeFox-OP6xT-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     env:
       ORANGEFOX_UNIFIED: '1'
       ORANGEFOX_LEGACY_RUNTIME: '1'
@@ -115,7 +125,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.compile.outputs.ok_unified == 'true' }}
         with:
-          name: OrangeFox-OP6xT-${{ github.sha }}
+          name: OrangeFox-OP6xT-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: build-output/OP6xT/
           if-no-files-found: error
           retention-days: 7

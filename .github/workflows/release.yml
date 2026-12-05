@@ -1,0 +1,118 @@
+name: Prepare OrangeFox release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (e.g. 1.0.0-beta.1 or 1.0.0)
+        type: string
+        required: true
+        default: '1.0.0-beta.1'
+      action:
+        description: Build only, create a draft, or publish immediately
+        type: choice
+        required: true
+        default: draft
+        options:
+          - artifact
+          - draft
+          - publish
+      prerelease:
+        description: Mark the release as a pre-release (recommended for beta builds)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orangefox-manual-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Validate release version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_ACTION: ${{ inputs.action }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/android-12.1 ]]; then
+            echo "::error::Select the android-12.1 branch."
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Enter a version such as 1.0.0 or 1.0.0-beta.1 (without v)."
+            exit 1
+          fi
+          if [[ "$VERSION" == *-* && "$PRERELEASE" != true && "$RELEASE_ACTION" != artifact ]]; then
+            echo "::error::Pre-release versions must be marked as pre-release."
+            exit 1
+          fi
+          tag="v$VERSION"
+          if [[ "$RELEASE_ACTION" != artifact ]]; then
+            tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
+            releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+            if grep -Fxq "$tag" <<< "$tags" || grep -Fxq "$tag" <<< "$releases"; then
+              echo "::error::Tag or release $tag already exists."
+              exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+
+  release:
+    if: inputs.action != 'artifact'
+    needs: [prepare, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: release-files
+      - name: Verify release assets
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_release.py release-files
+      - name: Create verified draft and optionally publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_ACTION: ${{ inputs.action }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fxq "$TAG" <<< "$tags" || grep -Fxq "$TAG" <<< "$releases"; then
+            echo "::error::Tag or release $TAG already exists."
+            exit 1
+          fi
+          flags=()
+          [[ "$PRERELEASE" != true ]] || flags+=(--prerelease)
+          gh release create "$TAG" \
+            release-files/OrangeFox-OP6xT.zip \
+            release-files/OrangeFox-OP6xT-4.9.img \
+            release-files/OrangeFox-OP6xT-4.19.img \
+            release-files/SHA256SUMS \
+            --draft --target "$GITHUB_SHA" --title "OrangeFox OP6xT $TAG" \
+            --notes-file RELEASE-NOTES.md "${flags[@]}"
+          if [[ "$RELEASE_ACTION" == publish ]]; then
+            gh release edit "$TAG" --draft=false
+          fi
+          printf 'Release %s: %s\n' "$TAG" "$RELEASE_ACTION" >> "$GITHUB_STEP_SUMMARY"
