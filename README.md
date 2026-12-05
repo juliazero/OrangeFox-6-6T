@@ -82,7 +82,7 @@ Full payload OTAs have been verified on the listed OxygenOS and custom ROM confi
 
 ## Fastbootd
 
-On a recognized dynamic layout, reboot to fastbootd and use \`fastboot getvar is-userspace\` to distinguish it from bootloader fastboot. Both use USB identity \`18D1:D00D\` on this project. V75 passed real flash and complete SHA-256 readback of \`vendor_b\`, \`boot_b\`, \`dtbo_b\`, \`vbmeta_b\`, \`abl_b\`, \`tz_b\`, \`xbl_b\` and \`xbl_config_b\` using their original contents on the physical 6T. This is not a bootloader downgrade test. Avoid writing raw physical backing partitions as though they were logical partitions.
+On a recognized dynamic layout, reboot to fastbootd and use `fastboot getvar is-userspace` to distinguish it from bootloader fastboot. Both use USB identity `18D1:D00D` on this project. V75 passed real flash and complete SHA-256 readback of `vendor_b`, `boot_b`, `dtbo_b`, `vbmeta_b`, `abl_b`, `tz_b`, `xbl_b` and `xbl_config_b` using their original contents on the physical 6T. This is not a bootloader downgrade test. Avoid writing raw physical backing partitions as though they were logical partitions.
 
 ## Building
 

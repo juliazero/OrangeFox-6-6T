@@ -111,7 +111,7 @@ jobs:
             release-files/OrangeFox-OP6xT-4.19.img \
             release-files/SHA256SUMS \
             --draft --target "$GITHUB_SHA" --title "OrangeFox OP6xT $TAG" \
-            --notes-file RELEASE-NOTES.md --generate-notes "${flags[@]}"
+            --notes-file RELEASE-NOTES.md "${flags[@]}"
           if [[ "$RELEASE_ACTION" == publish ]]; then
             gh release edit "$TAG" --draft=false
           fi
