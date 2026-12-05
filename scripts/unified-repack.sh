@@ -88,54 +88,93 @@ prepare() (
     if "$tool" cpio recovery.cpio "exists first_stage_ramdisk"; then
         "$tool" cpio recovery.cpio "rm -r first_stage_ramdisk" || fail "cannot clear foreign first-stage files"
     fi
+    # The layout record belongs to the target boot image, not the incoming
+    # recovery or its source slot. Never carry it across installations.
+    layout_record=op6xt-boot-layout
+    if "$tool" cpio recovery.cpio "exists $layout_record"; then
+        "$tool" cpio recovery.cpio "rm $layout_record" || fail "cannot clear foreign layout record"
+    fi
     if [ ! -s first-stage.list ]; then
-        # Stock SAR boot images have no first_stage_ramdisk. After an
-        # OrangeFox installation the full boot digest necessarily changes.
-        # Recognize the original stock image OR an existing OP6xT recovery
-        # with the exact unchanged stock kernel, DTB and normalized header.
-        # Never accept a missing first-stage ramdisk based on OS version alone.
-        original_boot_hash=$(op6xt_sha256 "$original") || fail "cannot hash original boot"
-        if grep -qx 'system/bin/recovery' original.list &&
-           grep -qx 'system/bin/op6xt-repack.sh' original.list &&
-           grep -qx 'ramdisk-files.txt' original.list &&
-           grep -qx 'ramdisk-files.sha256sum' original.list &&
-           grep -qx 'twres' original.list &&
-           [ -s kernel_dtb ] && [ ! -e second ] && [ ! -e dtb ] &&
-           [ ! -e extra ] && [ ! -e recovery_dtbo ]; then
-            stock_components="$(cat kernel.expected):$(cat kernel_dtb.expected):$(cat header.expected)"
-            case "$stock_components" in
-              a7ac2197e083c4ae30fb766b05f85786ebc3bb5a20bdc0ecddd2379ec968ab64:212bebb25233b7bbf93c8b8972c4cb9269b9d2a40b00c4c4242ee86e0f03ce5f:c02fc9714415f0389e367c4ed0a2d681ddf29c591feeb4337b52cc23f60958e1)
-                original_boot_hash=2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9;;
-              c3ad035cc9c651aef5b2700c13eb7026036e17ff51852d53c4bee57afe8950a0:3bba6b3703d15fa271572c2db436bfcb87e64f0207243e2871f3f3ff25c501f9:420573c09ad598ab6516d2adf42ad203681eeab64812315f4bb485f42933c882)
-                original_boot_hash=8682a1565d30bbec07d897a7a14c94302973789325cde99707b57f6d45c60bfc;;
-              5bd8e93624fb8a630e50ca2b4245a997c4d2762ce32b4f5e3befd3e7b42cc4ad:d26aea8a0c0ee45c65feebbd9492c9c46366c4957d121522b70125eb049d82a0:29ed7155fc3043dd42f844e29ad349cc6ad933548b15f94d8c980e65b7d9cb70)
-                original_boot_hash=72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933;;
+        # Preserve evidence of a previously accepted no-first-stage layout.
+        # This is an integrity/compatibility record, not a signature.
+        {
+            printf '%s\n' 'OP6xT-layout-v1:no-first-stage' "compression=$fmt"
+            for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
+                if [ -f "$f.expected" ]; then
+                    printf '%s=%s\n' "$f" "$(cat "$f.expected")"
+                else
+                    printf '%s=absent\n' "$f"
+                fi
+            done
+        } > layout.expected
+        previous_layout=0
+        if grep -qx "$layout_record" original.list; then
+            grep -qx 'system/bin/recovery' original.list &&
+            grep -qx 'system/bin/op6xt-repack.sh' original.list &&
+            grep -qx 'ramdisk-files.txt' original.list &&
+            grep -qx 'ramdisk-files.sha256sum' original.list &&
+            grep -qx 'twres' original.list || fail "layout record without OP6xT recovery"
+            "$tool" cpio original.cpio "extract $layout_record layout.original" ||
+                fail "cannot read boot layout record"
+            cmp layout.expected layout.original || fail "boot layout record mismatch"
+            previous_layout=1
+            echo "OP6xT: verified previously installed no-first-stage layout"
+        fi
+        if [ "$previous_layout" = 0 ]; then
+            # Stock SAR boot images have no first_stage_ramdisk. After an
+            # OrangeFox installation the full boot digest necessarily changes.
+            # Recognize the original stock image OR an existing OP6xT recovery
+            # with the exact unchanged stock kernel, DTB and normalized header.
+            # Never accept a missing first-stage ramdisk based on OS version alone.
+            original_boot_hash=$(op6xt_sha256 "$original") || fail "cannot hash original boot"
+            if grep -qx 'system/bin/recovery' original.list &&
+               grep -qx 'system/bin/op6xt-repack.sh' original.list &&
+               grep -qx 'ramdisk-files.txt' original.list &&
+               grep -qx 'ramdisk-files.sha256sum' original.list &&
+               grep -qx 'twres' original.list &&
+               [ -s kernel_dtb ] && [ ! -e second ] && [ ! -e dtb ] &&
+               [ ! -e extra ] && [ ! -e recovery_dtbo ]; then
+                stock_components="$(cat kernel.expected):$(cat kernel_dtb.expected):$(cat header.expected)"
+                case "$stock_components" in
+                  a7ac2197e083c4ae30fb766b05f85786ebc3bb5a20bdc0ecddd2379ec968ab64:212bebb25233b7bbf93c8b8972c4cb9269b9d2a40b00c4c4242ee86e0f03ce5f:c02fc9714415f0389e367c4ed0a2d681ddf29c591feeb4337b52cc23f60958e1)
+                    original_boot_hash=2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9;;
+                  c3ad035cc9c651aef5b2700c13eb7026036e17ff51852d53c4bee57afe8950a0:3bba6b3703d15fa271572c2db436bfcb87e64f0207243e2871f3f3ff25c501f9:420573c09ad598ab6516d2adf42ad203681eeab64812315f4bb485f42933c882)
+                    original_boot_hash=8682a1565d30bbec07d897a7a14c94302973789325cde99707b57f6d45c60bfc;;
+                  5bd8e93624fb8a630e50ca2b4245a997c4d2762ce32b4f5e3befd3e7b42cc4ad:d26aea8a0c0ee45c65feebbd9492c9c46366c4957d121522b70125eb049d82a0:29ed7155fc3043dd42f844e29ad349cc6ad933548b15f94d8c980e65b7d9cb70)
+                    original_boot_hash=72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933;;
+                esac
+            fi
+            case "$original_boot_hash" in
+              2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9)
+                grep -Eq '^os_version=9\.' header || fail "stock OOS9 header mismatch"
+                echo "OP6xT: verified OxygenOS 9.0.17 (fajita) stock SAR ramdisk"
+                ;;
+              8682a1565d30bbec07d897a7a14c94302973789325cde99707b57f6d45c60bfc)
+                grep -Eq '^os_version=10\.' header || fail "stock OOS10 header mismatch"
+                echo "OP6xT: verified OxygenOS 10.3.12 (fajita) stock SAR ramdisk"
+                ;;
+              72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933)
+                grep -qx 'os_version=11.0.0' header || fail "stock OOS11 header mismatch"
+                echo "OP6xT: verified OxygenOS 11.1.2.2 (fajita) stock SAR ramdisk"
+                ;;
+              *)
+                # Keep the existing legacy 8/9 path, but do not allow an
+                # overwritten or unverified Android 10+ image.
+                if grep -Eq '^cmdline=.*androidboot.super_partition=' header ||
+                   grep -Eq '^(twres|system/bin/recovery|ramdisk-files.txt)$' original.list ||
+                   ! grep -Eq '^os_version=(8|9)\.' header; then
+                    fail "original Android first_stage_ramdisk missing; restore verified ROM boot image first"
+                fi
+                echo "OP6xT: legacy boot image without first_stage_ramdisk"
+                ;;
             esac
         fi
-        case "$original_boot_hash" in
-          2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9)
-            grep -Eq '^os_version=9\.' header || fail "stock OOS9 header mismatch"
-            echo "OP6xT: verified OxygenOS 9.0.17 (fajita) stock SAR ramdisk"
-            ;;
-          8682a1565d30bbec07d897a7a14c94302973789325cde99707b57f6d45c60bfc)
-            grep -Eq '^os_version=10\.' header || fail "stock OOS10 header mismatch"
-            echo "OP6xT: verified OxygenOS 10.3.12 (fajita) stock SAR ramdisk"
-            ;;
-          72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933)
-            grep -qx 'os_version=11.0.0' header || fail "stock OOS11 header mismatch"
-            echo "OP6xT: verified OxygenOS 11.1.2.2 (fajita) stock SAR ramdisk"
-            ;;
-          *)
-            # Keep the existing legacy 8/9 path, but do not allow an
-            # overwritten or unverified Android 10+ image.
-            if grep -Eq '^cmdline=.*androidboot.super_partition=' header ||
-               grep -Eq '^(twres|system/bin/recovery|ramdisk-files.txt)$' original.list ||
-               ! grep -Eq '^os_version=(8|9)\.' header; then
-                fail "original Android first_stage_ramdisk missing; restore verified ROM boot image first"
-            fi
-            echo "OP6xT: legacy boot image without first_stage_ramdisk"
-            ;;
-        esac
+        # Only record layouts after all initial compatibility checks succeed.
+        "$tool" cpio recovery.cpio "add 644 $layout_record layout.expected" ||
+            fail "cannot save boot layout record"
+        "$tool" cpio recovery.cpio "extract $layout_record layout.verify" ||
+            fail "cannot verify boot layout record"
+        cmp layout.expected layout.verify || fail "boot layout record changed"
     else
         grep -Eq '^first_stage_ramdisk/(system/etc/)?fstab\.[A-Za-z0-9._-]+$' first-stage.list ||
             fail "missing first-stage fstab"
