@@ -14,6 +14,15 @@ def replace(rel,old,new):
     rel='bootable/recovery/'+rel
     s=updates.get(rel,(root/rel).read_text())
     if new in s:return
+    # The later fastbootd stage extends the diagnostic-mode decision.
+    if rel == 'bootable/recovery/twrp.cpp' and 'Prepare_Fastbootd_Devices()' in s:
+        handoff = """    if (!op6xt_limited && startup.Get_Fastboot_Mode() && op6xt_dynamic &&
+        !PartitionManager.Prepare_Fastbootd_Devices()) {
+        LOGERR("OP6xT: fastbootd mapping handoff failed\\n");
+        op6xt_limited = true;
+    }
+"""
+        if new in s.replace(handoff, '', 1):return
     if s.count(old)!=1:raise SystemExit(f'Unexpected startup anchor: {rel}: {old[:100]}')
     updates[rel]=s.replace(old,new,1)
 if "// OP6xT diagnostic startup" not in (root/"bootable/recovery/twrp.cpp").read_text():
