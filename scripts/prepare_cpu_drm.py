@@ -164,6 +164,27 @@ static bool update_plane_fb() {
         draw_buf = nullptr;
     }''')
     p.write_text(s)
+# On the stock Pie display driver a blocking atomic commit is supported, but
+# plane-only nonblocking submissions can lack a completion event.
+# Keep the synchronous ownership barrier and test 60 Hz pacing on this kernel.
+s=p.read_text()
+if '// OP6xT stock Pie synchronous pacing' not in s:
+    s=rep(s,'#include <atomic>','#include <atomic>\n#include <sys/utsname.h>')
+    s=rep(s,'int drm_cpu_target_fps() {\n    return async_enabled.load() ? 60 : 30;\n}', '''// OP6xT stock Pie synchronous pacing
+static bool stock_pie_scanout() {
+    static const bool match = [] {
+        struct utsname u{};
+        return uname(&u) == 0 && std::string(u.release) == "4.9.106-perf+";
+    }();
+    return match;
+}
+
+int drm_cpu_target_fps() {
+    return (async_enabled.load() || stock_pie_scanout()) ? 60 : 30;
+}''')
+    s=rep(s,'  async_enabled.store(true);','''  async_enabled.store(!stock_pie_scanout());
+  if (!async_enabled.load()) printf("DRM: stock Pie blocking scanout, 60 Hz target\\n");''')
+    p.write_text(s)
 p=r/'minuitwrp/graphics.cpp'
 s=p.read_text()
 if 'int gr_cpu_target_fps()' not in s:
