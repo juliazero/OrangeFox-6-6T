@@ -31,6 +31,7 @@ The sync helper fetches the OrangeFox 12.1 branch. Source transformations valida
 - `scripts/prepare_unified.py` handles layout, boot image installation and the recovery UI. The retrofit and OTA helpers implement dynamic partition handling, payload-backed missing stock partitions and selected-slot recovery reinstallation.
 - `scripts/prepare_legacy_runtime.py` and `scripts/install_legacy_runtime.py` stage verified stock crypto profiles. No vendor SPL is fabricated, and unsupported legacy profiles fail closed.
 - `scripts/prepare_cpu_rendering.py` stages the CPU NEON renderer, frame scheduling, scoped CPU affinity, kinetic scrolling and synchronized asynchronous DRM scanout.
+- Diagnostic startup keeps the built-in UI available on partition discovery failure. The Pie-specific format guard releases isolated crypto-service mounts before formatting. The Pie DE stage uses the existing Keymaster HAL for verified legacy DE key blobs on the stock OOS 9 kernel, without modifying on-disk key blobs or changing CE credential validation.
 - The Super backup/restore stages register the complete slot-specific retrofit group, require SHA-256 sidecars and restore using exclusive block access with readback verification. ROM version detection reads distribution-specific installed build properties.
 - Root add-ons are fetched from pinned official release assets, checked by SHA-256, and packaged without automatic root installation.
 - The packager verifies boot header v1 IDs, kernel LZMA support, 64 MiB image limits and the legacy runtime. Both images contain the same ramdisk. The installer checks both slots before writing and verifies boot image readback. A two-slot write is not atomic; keep independent backups.
@@ -39,4 +40,4 @@ The build does not automatically publish a release or flash a phone. Local hardw
 
 ## Validation scope
 
-See the [README](README.md#compatibility-and-validation). V59's two kernel variants and full modern A/B OTA were physically tested on fajita. A clean full rebuild on a separate source checkout and final stock-ROM regressions remain release checks. No physical enchilada test has been performed.
+See the [README](README.md#compatibility-and-validation). V64 passed a clean full local build in an independent source checkout. V65–V69 passed incremental compilation, both kernel image checks and unified ZIP verification. V69 source replay covers 71 upstream files, with byte-identical repeated staging. V69 diagnostic-mode lockscreen dismissal was physically verified on fajita. No physical enchilada test or GitHub Actions run of this final candidate has been completed.

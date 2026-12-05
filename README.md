@@ -12,6 +12,7 @@ This is an unofficial build, based on [Wishmasterflo/ofox_fajita](https://github
 - Automatic PIN/password detection and support for 3×3 through 6×6 unlock patterns where supported by the installed ROM.
 - CPU-only ARM64 NEON rendering and asynchronous DRM presentation, targeting 60 FPS. Time-based kinetic scrolling; synchronous 30 FPS fallback if asynchronous commits are unavailable.
 - Backup and restore checks, MTP, and optional Magisk and APatch install/uninstall add-ons.
+- Built-in diagnostic screen when required partition discovery fails; ADB and reboot controls remain available while normal install, wipe and decrypt actions are disabled.
 - Complete, slot-specific retrofit Super backups with mandatory SHA-256 verification before and after restore.
 - Automatic backup names use the detected ROM name and release version when available.
 
@@ -37,7 +38,7 @@ Back up important data and the boot images for both slots before installing. An 
 3. From a compatible recovery, install `OrangeFox-OP6xT.zip` to install or update OrangeFox persistently. The generated installer ZIP is unsigned; if necessary, disable ZIP signature verification for this specific trusted, checksum-verified file.
 4. Reboot to recovery and verify that it starts and can access the expected storage.
 
-Do **not** flash the temporary-boot IMG directly to the boot partition. The installer repacks the ROM boot images instead. Installing recovery can overwrite an existing root installation; reinstall root separately if required. The installer does not format userdata, modify DTBO, or convert the partition layout. Switching between ROMs with different userdata encryption requirements may require a separate ROM-specific clean installation.
+Do **not** flash the temporary-boot IMG directly to the boot partition. The installer repacks the ROM boot images instead. Installing recovery can overwrite an existing root installation; reinstall root separately if required. The installer does not format userdata, modify DTBO, or convert the partition layout. Switching between ROMs with different userdata encryption requirements may require a separate ROM-specific clean installation. Format Data deletes internal storage as well, including the optional root add-on files under Fox/FoxFiles. Reinstall the OrangeFox ZIP to restore those add-ons.
 
 ## Retrofit Super backups
 
@@ -63,16 +64,19 @@ The following summarizes testing on a physical OnePlus 6T. Earlier results are n
 
 | Configuration | Validation |
 | --- | --- |
-| OxygenOS 9 | Legacy FBE path tested in development; final candidate regression pending. |
-| OxygenOS 10 | FBE, MTP and backup/restore tested in earlier candidates; final candidate regression pending. |
-| OxygenOS 11.1.2.2 | Password, PIN, pattern, MTP, backup/restore and full OTA tested in earlier candidates. V59 4.9 renderer and recovery boot verified. Native legacy userdata regression on V59 pending. |
-| Evolution X 17 / Android 17 (12.3, 2026-10-29) | V59: FBE, 6×6 pattern, full A→B OTA, automatic recovery reinstallation, Android boot and installed recovery boot verified. V63: ROM release detection, both-slot Super backup, active and inactive Super restore, and invalid-backup rejection verified (active restore and rejection on V62). |
-| OnePlus 6 (enchilada) | Supported by device detection and packaging; no physical validation yet. |
-| OxygenOS 8 and other untested legacy firmware | Not supported as a validated FBE configuration. |
+| OxygenOS 9.0.17 | V66: full OTA and automatic recovery reinstallation. V68: native 4.9.106 boot, DE and CE decryption (no credential and PIN), MTP and Format Data with active legacy crypto services. Earlier candidates also passed pattern, password and backup/restore. |
+| OxygenOS 10.3.12 | FBE, MTP and backup/restore passed on earlier candidates with the stock 4.9.179 kernel. Not retested on V69. |
+| OxygenOS 11.1.2.2 | Password, PIN, pattern, MTP, backup/restore and full OTA passed on earlier candidates, including the stock 4.9.227 kernel. V59 renderer and recovery boot verified. Not retested on V69. |
+| LineageOS 22.2 / Android 15 (official, 2026-12-01) | V66: full OTA, automatic recovery reinstallation, native recovery boot, ROM detection and FBE. |
+| crDroid 11.12 / Android 15 (2025-12-24) | V65/V66: SquashFS vendor support, native recovery boot, ROM detection and FBE with kernel 4.9, including KernelSU Next. Full OTA tested during development. |
+| DerpFest 17 / Android 17 | V63/V64: static A/B OTA, native recovery boot, ROM detection and FBE with pattern. |
+| Evolution X 17 / Android 17 (12.3, 2026-10-29) | V59: FBE, 6×6 pattern, full A→B OTA, automatic recovery reinstallation, Android boot and installed recovery boot. V63: ROM release detection, both-slot Super backup and inactive restore. V62: active restore and invalid-backup rejection. |
+| OnePlus 6 (enchilada) | Device detection and packaging support; no physical validation yet. |
+| OxygenOS 8.1 and other untested legacy firmware | No validated FBE profile. OxygenOS 8.1 was inspected offline for the OnePlus 6 only. |
 
 On the OnePlus 6T, continuous file-manager scrolling on the integrated V59 build measured about **56 FPS on 4.9** and **54.5 FPS on 4.19**. These measurements are specific to the tested device and workloads, not a guarantee of a fixed 60 FPS.
 
-Full payload OTAs are verified on the tested OxygenOS 11 and Evolution X configurations. Other ROMs, incremental OTAs, legacy block OTAs and unusual partition layouts need additional testing. The synchronous DRM fallback is implemented but has not been exercised on the physical test device.
+Full payload OTAs have been verified on the listed OxygenOS and custom ROM configurations. Incremental OTAs, legacy block OTAs and unusual partition layouts need additional testing. V69 diagnostic mode was tested on a physical 6T using a deliberately failing fstab generator: the diagnostic screen and ADB remained available, userdata was not mounted, and the screen-lock gesture worked. The unmodified production image was restored afterward. The synchronous DRM fallback is implemented but has not been exercised on the physical test device.
 
 ## Building
 
