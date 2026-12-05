@@ -4,7 +4,7 @@ import tempfile, subprocess, sys, json, hashlib
 root=Path(sys.argv[1]).resolve()
 recipe=Path(__file__).resolve().parent
 projects=('bootable/recovery','system/core','system/vold','system/security','system/update_engine','vendor/recovery','device/qcom/twrp-common')
-extras={'bootable/recovery':['gui/progressbar.cpp','gui/theme/portrait_hdpi/themes/styles/Dark.xml','minuitwrp/graphics_utils.cpp','minuitwrp/truetype.cpp'],
+extras={'bootable/recovery':['gui/progressbar.cpp','gui/theme/common/languages/en.xml','gui/theme/common/languages/pl_PL.xml','gui/theme/portrait_hdpi/themes/styles/Dark.xml','minuitwrp/graphics_utils.cpp','minuitwrp/truetype.cpp'],
         'system/security':['keystore2/Android.bp']}
 marker=root/'bootable/recovery/.op6xt-legacy-pie-stage.json'
 tracked=json.loads(marker.read_text())
@@ -42,6 +42,10 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
             ('prepare_rom_version.py',[]),
             ('prepare_super_restore.py',[]),
             ('prepare_super_dual_slot.py',[]),
+            ('prepare_diagnostic_startup.py',[]),
+            ('prepare_pie_de.py',[]),
+            ('prepare_stock_format.py',[]),
+            ('prepare_fastbootd.py',[]),
         ):
             subprocess.run([sys.executable,str(recipe/name),str(target),*args],check=True)
     stage()

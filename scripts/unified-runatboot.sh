@@ -7,6 +7,8 @@ case "$project:$codename" in
   18801:|18801:fajita|:fajita) device=OnePlus6T; model="OnePlus 6T"; number=A6013; codename=fajita; aliases="fajita, OnePlus6T, A6010, A6013" ;;
   *) echo "OP6xT: unsupported or conflicting project identity: $project:$codename"; exit 1 ;;
 esac
+# Publish verified hardware identity even if storage discovery fails.
+resetprop orangefox.op6xt.device "$codename" || exit 1
 # Normalize only runtime block aliases, never partition contents.
 # Linux 4.9 may expose only the bootdevice directory; liblp requires by-name.
 resetprop orangefox.op6xt.block_aliases_ready 0 || exit 1

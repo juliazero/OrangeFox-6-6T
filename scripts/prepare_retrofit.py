@@ -17,7 +17,8 @@ def apply(tree: Path):
             raise SystemExit(f"Upstream changed: {path}: {old[:90]}")
         path.write_text(s.replace(old, new, 1), newline="\n")
 
-    edit(recovery, '    property_set("fox_dynamic_device", op6xt_dynamic ? "1" : "0");',
+    if "// OP6xT diagnostic startup" not in recovery.read_text():
+        edit(recovery, '    property_set("fox_dynamic_device", op6xt_dynamic ? "1" : "0");',
          '''    property_set("fox_dynamic_device", op6xt_dynamic ? "1" : "0");
     // Temporary recovery may not inherit the installed ROM's boot props.
     const std::string op6xt_super = PartitionManager.Get_Super_Partition();
