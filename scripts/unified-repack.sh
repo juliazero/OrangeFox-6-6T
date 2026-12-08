@@ -16,10 +16,18 @@ case "$mode" in
        [ -f "$recovery" ] && [ -s "$recovery" ] || fail "missing recovery ramdisk";;
 esac
 export PATCHVBMETAFLAG=false KEEPVERITY=true KEEPFORCEENCRYPT=true
-work=$(mktemp -d /tmp/op6xt-repack.XXXXXX) || fail "cannot create staging directory"
+case "${OP6XT_WORK_ROOT:-/tmp}" in /tmp|/data/adb) ;; *) fail "invalid staging root";; esac
+umask 077
+work=$(mktemp -d "${OP6XT_WORK_ROOT:-/tmp}/op6xt-repack.XXXXXX") || fail "cannot create staging directory"
 trap 'rm -rf "$work"' EXIT
 op6xt_sha256() { result=$(sha256sum "$1") || return 1; printf '%s\n' "${result%% *}"; }
-list() { /system/bin/cpio -it < "$1"; }
+list() {
+    if [ -n "${OP6XT_BUSYBOX:-}" ]; then
+        "$OP6XT_BUSYBOX" cpio -it < "$1"
+    else
+        /system/bin/cpio -it < "$1"
+    fi
+}
 capture_current() (
     set -eu
     cd /
@@ -57,7 +65,7 @@ elif [ "$mode" = current ]; then
     mode=install
     set -- "$backup" "$selected"
 elif [ "$mode" = image ]; then
-    [ "$#" -le 1 ] || fail "unexpected image arguments"
+    [ "$#" -le 2 ] || fail "unexpected image arguments"
     mkdir "$work/input"
     (cd "$work/input" && "$tool" unpack -n "$recovery") ||
         fail "cannot unpack supplied recovery image"
@@ -93,6 +101,23 @@ prepare() (
     layout_record=op6xt-boot-layout
     if "$tool" cpio recovery.cpio "exists $layout_record"; then
         "$tool" cpio recovery.cpio "rm $layout_record" || fail "cannot clear foreign layout record"
+    fi
+    # Verified native SAR layouts with LZMA-capable kernels. Match all
+    # components, never infer compatibility from an Android version alone.
+    output_fmt=$fmt
+    native_sar=0
+    if [ -f kernel_dtb.expected ]; then
+        case "$(cat kernel.expected):$(cat kernel_dtb.expected):$(cat header.expected)" in
+          ac1a2063e93e2fa97adc0a3fcfe54ef58121acb15a4575f17c89d2fec6aa9566:f6d6a91f828e215ec4c70ae78588cce1807b53e8fc1e748a7e1afd66a8e89feb:19160d2b73d1a7041f7956bf4da0f7a35ee4d93cedaf56c44b5c4ac7bd0585cf)
+            output_fmt=lzma
+            native_sar=17;;
+          2f0c8537e71a005c94cce1dad628adc56585d2b401426ef49640919a8bbd870c:f74a8fcd7888ba764cae6db3e3b3a35815173036b5661e1cecab2cc46fb148c4:7ed1f1f495d16e669b936ec78b2a762d3eb5fdff8a28a97a725b1910a13d58a0)
+            output_fmt=lzma; native_sar=18;;
+          8b3a56b4f07edecc84c067bb309f538228efe073d88a2fc99455e49dd408e36e:9e6a292a0ce8ef2c3675468a56e1f0951f66fe4ce79aa03542e29d90efcf046b:09330f4bd8f685c3358ce65c5721808f9f75bda6ac4574e4f29b3484f828cd25)
+            output_fmt=lzma; native_sar=19;;
+          b6babb28c547222e6d2ae1ee4106aadb06ba56927b2886ff7c9889103fc767b3:676a131b45ff7d42d66e43927ab1136b8616356d8b6b6b8a8ea99da014140b14:e8a17542b9b4002f2a1b3a8c6294e36befaf08b1f74786c1fc6d56999c0e7f74)
+            output_fmt=lzma; native_sar=20;;
+        esac
     fi
     if [ ! -s first-stage.list ]; then
         # Preserve evidence of a previously accepted no-first-stage layout.
@@ -153,6 +178,22 @@ prepare() (
                 grep -Eq '^os_version=10\.' header || fail "stock OOS10 header mismatch"
                 echo "OP6xT: verified OxygenOS 10.3.12 (fajita) stock SAR ramdisk"
                 ;;
+              6859581fceb04106956aeb465bfe91384568d46655289436b0fb9d148c410d90)
+                [ "$native_sar" = 17 ] || fail "LOS17 kernel components mismatch"
+                echo "OP6xT: verified LineageOS 17.1 stock SAR ramdisk"
+                ;;
+              71977aa3b7fb4840bdcf9295e6ccd96892c8e0c81d878914ccd3d39b26b667d7)
+                [ "$native_sar" = 18 ] || fail "LOS18 kernel components mismatch"
+                echo "OP6xT: verified LineageOS 18.1 stock SAR ramdisk"
+                ;;
+              c579931c3064c97a0624638ebab7c45e17f2213ef18637243c6f417759af58bd)
+                [ "$native_sar" = 19 ] || fail "LOS19 kernel components mismatch"
+                echo "OP6xT: verified LineageOS 19.1 stock SAR ramdisk"
+                ;;
+              8a948898fe8f56486161f9d16bb88cf6b629b5d32c0a0001d268942ffac84e2e)
+                [ "$native_sar" = 20 ] || fail "LOS20 kernel components mismatch"
+                echo "OP6xT: verified LineageOS 20 stock SAR ramdisk"
+                ;;
               72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933)
                 grep -qx 'os_version=11.0.0' header || fail "stock OOS11 header mismatch"
                 echo "OP6xT: verified OxygenOS 11.1.2.2 (fajita) stock SAR ramdisk"
@@ -169,6 +210,9 @@ prepare() (
                 ;;
             esac
         fi
+        # Record output compression, not the original stock gzip compression.
+        sed "s/^compression=.*/compression=$output_fmt/" layout.expected > layout.output
+        mv layout.output layout.expected
         # Only record layouts after all initial compatibility checks succeed.
         "$tool" cpio recovery.cpio "add 644 $layout_record layout.expected" ||
             fail "cannot save boot layout record"
@@ -221,8 +265,19 @@ prepare() (
             }
         done < entry-list
     fi
-    # Reuse the ROM's original compression format, not a guessed kernel feature.
-    "$tool" "compress=$fmt" recovery.cpio ramdisk.cpio || fail "cannot compress merged ramdisk"
+    # The verified LOS 24 SDM845 kernel supports LZMA. Its GZIP recovery
+    # exceeded the bootloader's working image size on physical fajita.
+    # Match the complete kernel and appended DTB, not an Android version.
+    # Other kernels retain their native compression and legacy layout record.
+    if [ -s first-stage.list ] && [ -f kernel_dtb.expected ]; then
+        case "$(cat kernel.expected):$(cat kernel_dtb.expected)" in
+          1eb32a0c4feae78d96ad8446e5e6d49b99c800378d7b4afe4a4dfde58b3c78fe:c840e6eb3f89c0e74eb839ec8d51688c089fa634f50f7017264018104e4a26dd)
+            output_fmt=lzma
+            echo "OP6xT: using LZMA for verified 4.19 kernel"
+            ;;
+        esac
+    fi
+    "$tool" "compress=$output_fmt" recovery.cpio ramdisk.cpio || fail "cannot compress merged ramdisk"
     "$tool" repack -n "$original" "$output" || fail "cannot repack boot"
     [ -s "$output" ] || fail "empty output"
     [ "$(stat -c %s "$output")" -le 67108864 ] || fail "boot exceeds 64 MiB"
@@ -236,6 +291,8 @@ prepare() (
             [ ! -e "$f" ] || fail "unexpected new boot component: $f"
         fi
     done
+    verified_fmt=$(sed -n 's/^RAMDISK_FMT[[:space:]]*\[\([^]]*\)\].*/\1/p' unpack.log | head -n 1)
+    [ "$verified_fmt" = "$output_fmt" ] || fail "packed compression mismatch"
     actual=$(op6xt_sha256 ramdisk.cpio) || fail "cannot hash packed ramdisk"
     expected=$(op6xt_sha256 ../ramdisk.cpio) || fail "cannot hash staged ramdisk"
     [ "$actual" = "$expected" ] || fail "packed ramdisk mismatch"
@@ -294,6 +351,14 @@ install)
         op6xt_sha256 "$work/prepared$slot.img" > "$work/prepared$slot.sha256" || fail "cannot hash staged boot"
         printf '%s\n' "$original_hash" > "$work/original$slot.sha256"
     done
+    # Android mode uses only one active slot, with a persistent backup.
+    # A new OTA could have started while preparing/compressing the image.
+    if [ "${OP6XT_WORK_ROOT:-/tmp}" = /data/adb ]; then
+        case "$selected" in _a|_b) ;; *) fail "Android install must select one slot";; esac
+        [ -n "$backup" ] || fail "Android install requires a persistent boot backup"
+        . "$(dirname "$0")/op6xt-android-guard.sh" || fail "missing Android OTA guard"
+        android_slot_idle "$selected" || fail "OTA or active slot changed; no boot image written"
+    fi
     written=""
     for slot in $slots; do
         block="/dev/block/by-name/boot$slot"

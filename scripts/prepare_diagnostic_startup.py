@@ -100,19 +100,7 @@ replace('twrp.cpp', '''    if (op6xt_dynamic) PartitionManager.Setup_Super_Devic
         for (;;) sleep(1);
     }
     property_set("orangefox.op6xt.limited", "0");''')
-replace('gui/gui.cpp','''extern "C" int gui_loadResources(void)
-{''','''extern "C" int gui_loadResources(void)
-{
-    if (TWFunc::Fox_Property_Get("orangefox.op6xt.limited") == "1") {
-        // No theme, settings or resource access on untrusted storage.
-        if (PageManager::LoadPackage("OrangeFox", TWRES "ui.xml", "op6xt_limited")) {
-            LOGERR("OP6xT: cannot load built-in diagnostic page\\n");
-            return -1;
-        }
-        PageManager::SelectPackage("OrangeFox");
-        gGuiInitialized = 1;
-        return 0;
-    }''')
+replace('gui/gui.cpp', 'extern "C" int gui_loadResources(void)\n{', 'extern "C" int gui_loadResources(void)\n{\n    if (TWFunc::Fox_Property_Get("orangefox.op6xt.crypto_blocked") == "1" &&\n        TWFunc::Fox_Property_Get("orangefox.op6xt.limited") != "1") {\n        // Built-in normal UI, never theme or settings files from locked storage.\n        if (PageManager::LoadPackage("OrangeFox", TWRES "ui.xml", "main"))\n            return -1;\n        PageManager::SelectPackage("OrangeFox");\n        gGuiInitialized = 1;\n        return 0;\n    }\n    if (TWFunc::Fox_Property_Get("orangefox.op6xt.limited") == "1") {\n        // No theme, settings or resource access on untrusted storage.\n        DataManager::SetValue("op6xt_diag_adb_status", "ADB off - use trusted PC");\n        if (PageManager::LoadPackage("OrangeFox", TWRES "ui.xml", "op6xt_limited")) {\n            LOGERR("OP6xT: cannot load built-in diagnostic page\\n");\n            return -1;\n        }\n        PageManager::SelectPackage("OrangeFox");\n        gGuiInitialized = 1;\n        return 0;\n    }')
 if 'OP6xT: action unavailable in diagnostic mode' not in (root/'bootable/recovery/gui/action.cpp').read_text():
     replace('gui/action.cpp','''  // find function and execute it
   mapFunc::const_iterator funcitr = mf.find(function);''','''  if (TWFunc::Fox_Property_Get("orangefox.op6xt.limited") == "1" &&
@@ -128,7 +116,8 @@ if 'OP6xT: action unavailable in diagnostic mode' not in (root/'bootable/recover
 replace('gui/action.cpp', '''      !(function == "reboot" && (arg == "system" || arg == "recovery" ||
                                   arg == "bootloader" || arg == "poweroff"))) {''', '''      !((function == "reboot" && (arg == "system" || arg == "recovery" ||
                                   arg == "bootloader" || arg == "poweroff")) ||
-        (function == "overlay" && arg.empty()))) {''')
+        (function == "overlay" && arg.empty()) ||
+        (function == "enableadb" && arg == "diagnostic"))) {''')
 
 replace('twrp.cpp','''	gui_loadResources();
 
@@ -140,10 +129,11 @@ replace('twrp.cpp','''	gui_loadResources();
 page='''        <page name="op6xt_limited">
             <background color="#171717"/>
             <text><font resource="Secondary" color="#FFFFFF"/><placement x="48" y="170"/><text>OrangeFox - diagnostic mode</text></text>
-            <text><font resource="Secondary" color="#FFB074"/><placement x="48" y="270"/><text>Partition setup failed.</text></text>
+            <text><font resource="Secondary" color="#FFB074"/><placement x="48" y="270"/><text>Partition or decryption setup failed.</text></text>
             <text><font resource="Secondary" color="#FFFFFF"/><placement x="48" y="350"/><text>Install, wipe and decrypt are disabled.</text></text>
-            <text><font resource="Secondary" color="#FFFFFF"/><placement x="48" y="430"/><text>ADB is available for diagnostics.</text></text>
-            <console><placement x="48" y="540" w="984" h="1080"/></console>
+            <text><font resource="Secondary" color="#FFFFFF"/><placement x="48" y="430"/><text>%op6xt_diag_adb_status%</text></text>
+            <console><placement x="48" y="540" w="984" h="1000"/></console>
+            <button><font resource="Secondary" color="#FFFFFF"/><fill color="#3C3C3C"/><highlight color="#805029"/><placement x="48" y="1555" w="984" h="130"/><text>Enable diagnostic ADB</text><action function="enableadb">diagnostic</action></button>
 '''
 for i,(label,arg) in enumerate([('Bootloader','bootloader'),('Recovery','recovery'),('System','system'),('Power off','poweroff')]):
     x=48+(i%2)*504;y=1710+(i//2)*180
@@ -152,65 +142,7 @@ page+='        </page>\n'
 replace('gui/theme/portrait_hdpi/pages/main.xml','\t\t<page name="main">',page+'\t\t<page name="main">')
 # Pie HALs run in separate private mount namespaces. A normal unmount in
 # recovery cannot release their inherited userdata superblocks.
-replace('partition.cpp', 'bool TWPartition::Wipe_Encryption() {', '''static bool Op6xtPieFormat(const std::string& path) {
-    return path == "/data" &&
-        android::base::GetProperty("orangefox.op6xt.crypto_profile", "") == "pie" &&
-        android::base::GetProperty("orangefox.op6xt.stock_profile", "") == "oos9";
-}
-
-static bool Op6xtStopPieFormatServices(const std::string& path) {
-    if (!Op6xtPieFormat(path)) return true;
-    const char* services[] = {"gatekeeper-1-0-qti", "keymaster-4-0-qti", "qseecomd"};
-    if (!android::base::SetProperty("crypto.ready", "0")) {
-        LOGERR("OP6xT: cannot disable Pie crypto startup; reboot recovery before retrying.\\n");
-        return false;
-    }
-    for (const char* service : services) {
-        const auto key = std::string("init.svc.") + service;
-        const auto state = android::base::GetProperty(key, "");
-        if (!state.empty() && state != "stopped" &&
-            !android::base::SetProperty("ctl.stop", service)) {
-            LOGERR("OP6xT: cannot stop %s; reboot recovery before retrying.\\n", service);
-            return false;
-        }
-    }
-    for (int attempt = 0; attempt < 50; ++attempt) {
-        bool stopped = true;
-        for (const char* service : services) {
-            const auto state = android::base::GetProperty(std::string("init.svc.") + service, "");
-            if (!state.empty() && state != "stopped") stopped = false;
-        }
-        if (stopped) {
-            LOGINFO("OP6xT: Pie crypto services stopped before formatting userdata\\n");
-            return true;
-        }
-        usleep(100000);
-    }
-    LOGERR("OP6xT: Pie crypto services still active; reboot recovery before retrying.\\n");
-    return false;
-}
-
-static bool Op6xtCheckPieFormatTarget(const std::string& path, const std::string& block) {
-    if (!Op6xtPieFormat(path)) return true;
-    struct stat st {};
-    if (stat(block.c_str(), &st) != 0 || !S_ISBLK(st.st_mode)) {
-        LOGERR("OP6xT: invalid userdata block device\\n");
-        return false;
-    }
-    // Exclusive block open detects mounts in other namespaces and device
-    // mapper holders. Never use forced or lazy unmounts to bypass this check.
-    int fd = open(block.c_str(), O_RDONLY | O_EXCL | O_CLOEXEC);
-    if (fd < 0) {
-        LOGERR("OP6xT: userdata still in use (%s); reboot recovery before retrying.\\n", strerror(errno));
-        return false;
-    }
-    close(fd);
-    return true;
-}
-
-bool TWPartition::Wipe_Encryption() {
-    if (!Op6xtStopPieFormatServices(Mount_Point))
-        return false;''')
+replace('partition.cpp', 'bool TWPartition::Wipe_Encryption() {', 'static bool Op6xtPieFormat(const std::string& path) {\n    return path == "/data" &&\n        (android::base::GetProperty("orangefox.op6xt.crypto_blocked", "") == "1" ||\n         (android::base::GetProperty("orangefox.op6xt.crypto_profile", "") == "pie" &&\n          android::base::GetProperty("orangefox.op6xt.stock_profile", "") == "oos9"));\n}\n\nstatic bool Op6xtStopPieFormatServices(const std::string& path) {\n    if (!Op6xtPieFormat(path)) return true;\n    const char* services[] = {"gatekeeper-1-0-qti", "keymaster-4-0-qti", "qseecomd"};\n    bool stopping = android::base::GetProperty("crypto.ready", "") != "0";\n    if (!android::base::SetProperty("crypto.ready", "0")) {\n        LOGERR("OP6xT: cannot disable Pie crypto startup; reboot recovery before retrying.\\n");\n        return false;\n    }\n    for (const char* service : services) {\n        const auto key = std::string("init.svc.") + service;\n        const auto state = android::base::GetProperty(key, "");\n        if (!state.empty() && state != "stopped") {\n            stopping = true;\n            if (!android::base::SetProperty("ctl.stop", service)) {\n                LOGERR("OP6xT: cannot stop %s; reboot recovery before retrying.\\n", service);\n                return false;\n            }\n        }\n    }\n    for (int attempt = 0; attempt < 50; ++attempt) {\n        bool stopped = true;\n        for (const char* service : services) {\n            const auto state = android::base::GetProperty(std::string("init.svc.") + service, "");\n            if (!state.empty() && state != "stopped") stopped = false;\n        }\n        if (stopped) {\n            if (stopping) LOGINFO("OP6xT: crypto services stopped before formatting userdata\\n");\n            return true;\n        }\n        usleep(100000);\n    }\n    LOGERR("OP6xT: Pie crypto services still active; reboot recovery before retrying.\\n");\n    return false;\n}\n\nstatic bool Op6xtCheckPieFormatTarget(const std::string& path, const std::string& block) {\n    if (!Op6xtPieFormat(path)) return true;\n    struct stat st {};\n    if (stat(block.c_str(), &st) != 0 || !S_ISBLK(st.st_mode)) {\n        LOGERR("OP6xT: invalid userdata block device\\n");\n        return false;\n    }\n    // Exclusive block open detects mounts in other namespaces and device\n    // mapper holders. Never use forced or lazy unmounts to bypass this check.\n    int fd = open(block.c_str(), O_RDONLY | O_EXCL | O_CLOEXEC);\n    if (fd < 0) {\n        LOGERR("OP6xT: userdata still in use (%s); reboot recovery before retrying.\\n", strerror(errno));\n        return false;\n    }\n    close(fd);\n    return true;\n}\n\nbool TWPartition::Wipe_Encryption() {\n    if (!Op6xtStopPieFormatServices(Mount_Point))\n        return false;')
 # Cover direct filesystem changes as well as Format Data. The first helper
 # is idempotent and only affects the confirmed stock Pie profile.
 for signature in ('bool TWPartition::Wipe_EXTFS(string File_System) {',

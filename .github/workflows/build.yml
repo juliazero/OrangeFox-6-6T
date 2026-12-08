@@ -5,6 +5,10 @@ on:
       static_analysis:
         type: boolean
         default: false
+      version:
+        description: Distribution version (empty uses the source default)
+        type: string
+        default: ''
     outputs:
       artifact_name:
         value: ${{ jobs.build.outputs.artifact_name }}
@@ -14,6 +18,10 @@ on:
         description: Run optional clang-tidy analysis
         type: boolean
         default: false
+      version:
+        description: Distribution version (empty uses the source default)
+        type: string
+        default: ''
   push:
     branches: [android-12.1, main]
     paths-ignore: ['**.md']
@@ -29,6 +37,7 @@ jobs:
     outputs:
       artifact_name: OrangeFox-OP6xT-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     env:
+      RELEASE_VERSION: ${{ inputs.version }}
       ORANGEFOX_UNIFIED: '1'
       ORANGEFOX_LEGACY_RUNTIME: '1'
       ORANGEFOX_INCREMENTAL: '0'
@@ -98,9 +107,13 @@ jobs:
           set -o pipefail
           bash build-local.sh "$HOME/fox_12.1" fajita 4.9 2>&1 | tee build-OP6xT.log
           python3 scripts/verify_source_replay.py "$HOME/fox_12.1"
-          python3 scripts/package_unified.py build-output/fajita/4.9 prebuilt build-output/OP6xT
-          python3 scripts/verify_images.py build-output/OP6xT 4.9 --only OrangeFox-OP6xT-4.9.img
-          python3 scripts/verify_images.py build-output/OP6xT 4.19 --only OrangeFox-OP6xT-4.19.img
+          version_args=()
+          [[ -z "$RELEASE_VERSION" ]] || version_args+=(--version "$RELEASE_VERSION")
+          stem="$(python3 scripts/release_version.py "$RELEASE_VERSION")"
+          python3 scripts/package_unified.py build-output/fajita/4.9 prebuilt build-output/OP6xT "${version_args[@]}"
+          python3 scripts/verify_images.py build-output/OP6xT 4.9 --only "$stem-4.9.img"
+          python3 scripts/verify_images.py build-output/OP6xT 4.19 --only "$stem-4.19.img"
+          python3 scripts/prepare_release.py build-output/OP6xT "$RELEASE_VERSION"
           echo "ok_unified=true" >> "$GITHUB_OUTPUT"
       - name: Compiler cache statistics
         if: always()

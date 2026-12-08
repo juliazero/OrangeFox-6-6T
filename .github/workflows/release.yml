@@ -7,7 +7,7 @@ on:
         description: Release version (e.g. 1.0.0-beta.1 or 1.0.0)
         type: string
         required: true
-        default: '1.0.0-beta.1'
+        default: '1.0.0'
       action:
         description: Build only, create a draft, or publish immediately
         type: choice
@@ -35,6 +35,9 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Validate release version
         id: version
         env:
@@ -48,8 +51,9 @@ jobs:
             echo "::error::Select the android-12.1 branch."
             exit 1
           fi
-          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
-            echo "::error::Enter a version such as 1.0.0 or 1.0.0-beta.1 (without v)."
+          python3 scripts/release_version.py "$VERSION"
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::Release version cannot be empty."
             exit 1
           fi
           if [[ "$VERSION" == *-* && "$PRERELEASE" != true && "$RELEASE_ACTION" != artifact ]]; then
@@ -70,6 +74,8 @@ jobs:
   build:
     needs: prepare
     uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ inputs.version }}
 
   release:
     if: inputs.action != 'artifact'
@@ -86,9 +92,11 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: release-files
       - name: Verify release assets
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          python3 scripts/prepare_release.py release-files
+          python3 scripts/prepare_release.py release-files "$VERSION"
       - name: Create verified draft and optionally publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,10 +113,11 @@ jobs:
           fi
           flags=()
           [[ "$PRERELEASE" != true ]] || flags+=(--prerelease)
+          stem="$(python3 scripts/release_version.py "${TAG#v}")"
           gh release create "$TAG" \
-            release-files/OrangeFox-OP6xT.zip \
-            release-files/OrangeFox-OP6xT-4.9.img \
-            release-files/OrangeFox-OP6xT-4.19.img \
+            "release-files/$stem.zip" \
+            "release-files/$stem-4.9.img" \
+            "release-files/$stem-4.19.img" \
             release-files/SHA256SUMS \
             --draft --target "$GITHUB_SHA" --title "OrangeFox OP6xT $TAG" \
             --notes-file RELEASE-NOTES.md "${flags[@]}"

@@ -13,6 +13,7 @@ import root_addons
 PAGE = 4096
 MAX_BOOT = 64 * 1024 * 1024
 INSTALLER = "META-INF/com/google/android/update-binary"
+from release_version import Release, AUTHOR, BASE_VERSION
 
 def pad(data):
     return data + bytes((-len(data)) % PAGE)
@@ -79,10 +80,35 @@ def require_lzma_kernel(kernel):
     if b"CONFIG_RD_LZMA=y" not in config.splitlines():
         raise ValueError("Kernel lacks LZMA initramfs support")
 
-def patch_installer(text, slot_code):
+
+
+def root_dispatch():
+    return pathlib.Path(__file__).with_name("unified-root-dispatch.sh").read_text()
+
+def root_installer_entries(release):
+    here = pathlib.Path(__file__).parent
+    customize = (here / "unified-root-customize.sh").read_text()
+    if not customize.startswith("SKIPUNZIP=1\n"):
+        raise ValueError("Missing SKIPUNZIP marker")
+    return {
+        "op6xt-repack.sh": (here / "unified-repack.sh").read_bytes(),
+        "op6xt-android-install.sh": (here / "unified-android-install.sh").read_text().replace(
+            "#!/system/bin/sh\n", "#!/system/bin/sh\n" +
+            "".join(f'echo "{line}"\n' for line in release.banner), 1).encode(),
+        "op6xt-android-guard.sh": (here / "unified-android-guard.sh").read_bytes(),
+        "customize.sh": customize.replace("SKIPUNZIP=1\n", "SKIPUNZIP=1\n"+root_dispatch()+"\n", 1).encode(),
+        "module.prop": (
+            "id=orangefox_op6xt_installer\n"
+            "name=OrangeFox Recovery Installer (OP6xT)\n"
+            f"version={release.version}\nversionCode={release.version_code}\nauthor={AUTHOR}\n"
+            f"description=Based on OrangeFox {BASE_VERSION}; one-shot recovery installer. No runtime modifications. Safe to remove after installation.\n"
+        ).encode(),
+    }
+
+def patch_installer(text, slot_code, release):
     text = re.sub(r'^TARGET_DEVICE=.*$', 'TARGET_DEVICE="OP6xT"', text, count=1, flags=re.M)
     text = re.sub(r'^TARGET_DEVICE_ALT=.*$', 'TARGET_DEVICE_ALT="enchilada, fajita, OnePlus6, OnePlus6T, A6000, A6003, A6010, A6013"', text, count=1, flags=re.M)
-    for var, value in (("FOX_VANILLA_BUILD", "1"), ("FOX_INSTALLER_DISABLE_AUTOREBOOT", "1")):
+    for var, value in (("FOX_VANILLA_BUILD", "1"), ("FOX_INSTALLER_DISABLE_AUTOREBOOT", "1"), ("FOX_RESET_SETTINGS", "disabled")):
         text, count = re.subn(r'^'+var+r'=.*$', var+'="'+value+'"', text, flags=re.M)
         if count != 1:
             raise ValueError("Missing installer flag "+var)
@@ -98,17 +124,52 @@ def patch_installer(text, slot_code):
     if text.count(old) != 1:
         raise ValueError("Unsupported CheckRequirements")
     text = text.replace(old, guard, 1)
-    old_unpack = '"$tool" unpack recovery.img || abort'
-    if text.count(old_unpack) != 1:
-        raise ValueError("Unexpected upstream ramdisk unpack")
-    text = text.replace(old_unpack, '"$tool" unpack -n recovery.img || abort', 1)
-    start = text.index("# deal with both slots", text.index("# deal with ramdisk cpio"))
-    end = text.index("# tidy up", start)
-    if "repack boot.img" not in text[start:end]:
+    start = text.index("AB_Install_Recovery() {")
+    end = text.index("# install the recovery\nInstall_Recovery() {", start)
+    if "repack boot.img" not in text[start:end] or "ramdisk-ofrp.cpio" not in text[start:end]:
         raise ValueError("Unexpected upstream AB installer")
-    return text[:start] + slot_code + "\n\n" + text[end:]
+    text = preserve_storage_mounts(text[:start] + slot_code + "\n\n" + text[end:])
+    old_banner = (
+        '\tui_print "*************************************"\n'
+        '\tui_print "*** |OrangeFox Recovery Project|  ***"\n'
+        '\tui_print "***   |By The OrangeFox Team|     ***"\n'
+        '\tui_print "***   |Installer V:$MOD_DATE|      ***"\n'
+        '\tui_print "*************************************"'
+    )
+    if text.count(old_banner) != 1:
+        raise ValueError("Unexpected upstream installer banner")
+    text = text.replace(old_banner, "\n".join(f'\tui_print "{line}"' for line in release.banner), 1)
+    text = text.replace("OrangeFox (R12.0) for ", f"OrangeFox OP6xT {release.version} ({BASE_VERSION}) for ")
+    # Magisk's direct ZIP path runs update-binary. KernelSU/APatch invoke
+    # their own module backend and source customize.sh instead.
+    if not text.startswith("#!/system/bin/sh\n"):
+        raise ValueError("Unexpected installer interpreter")
+    dispatch = root_dispatch()
+    entry = r'''if [ "$(getprop sys.boot_completed)" = 1 ] && [ "$(getprop ro.bootmode)" != recovery ]; then
+    op6xt_android_dispatch "$3"
+    exit $?
+fi
+'''
+    return text.replace("#!/system/bin/sh\n", "#!/system/bin/sh\n"+dispatch+"\n"+entry, 1)
 
-def package(source, kernels, output, root_assets=None):
+def preserve_storage_mounts(text):
+    # Snapshot before installer mount helpers can change the recovery session.
+    old = "Main() {"
+    assert text.count(old) == 1, "Unsupported installer entry point"
+    text = text.replace(old, """Main() {
+    # Preserve mounts owned by the recovery session.
+    OP6XT_DATA_WAS_MOUNTED=$(is_mounted /data)
+    OP6XT_SDCARD_WAS_MOUNTED=$(is_mounted /sdcard)""", 1)
+    old = '   umount_part "/data"'
+    assert text.count(old) == 1, "Unsupported /data cleanup"
+    text = text.replace(old, '   [ "$OP6XT_DATA_WAS_MOUNTED" = "1" ] || umount_part "/data"', 1)
+    old = '[ "$internal_SD" = "/sdcard" ] && umount_part "$internal_SD"'
+    assert text.count(old) == 1, "Unsupported /sdcard cleanup"
+    text = text.replace(old, '[ "$internal_SD" = "/sdcard" ] && [ "$OP6XT_SDCARD_WAS_MOUNTED" != "1" ] && umount_part "$internal_SD"', 1)
+    return text
+
+def package(source, kernels, output, root_assets=None, release=Release()):
+    subprocess.run(["bash", str(pathlib.Path(__file__).with_name("test_unified_helpers.sh"))], check=True)
     output.mkdir(parents=True, exist_ok=True)
     archives = sorted(p for p in source.glob("OrangeFox*.zip") if not p.stem.endswith("_lite"))
     if len(archives) != 1:
@@ -131,35 +192,42 @@ def package(source, kernels, output, root_assets=None):
             verify(images["4.9"])
             verify(images["4.19"])
         text = patch_installer(original.read(INSTALLER).decode(),
-                               pathlib.Path(__file__).with_name("unified-install-slots.sh").read_text())
-        archive = output/"OrangeFox-OP6xT.zip"
+                               pathlib.Path(__file__).with_name("unified-install-slots.sh").read_text(), release)
+        installer_entries = root_installer_entries(release)
+        archive = output / release.zip_name
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for info in original.infolist():
                 name = info.filename
-                if name in addons or name in ("META-INF/MANIFEST.MF", "META-INF/CERT.SF", "META-INF/CERT.RSA"):
+                if name in addons or name in installer_entries or name in ("META-INF/MANIFEST.MF", "META-INF/CERT.SF", "META-INF/CERT.RSA"):
                     continue
                 data = original.read(name)
                 if name == INSTALLER:
                     data = text.encode()
                 elif name == "recovery.img":
                     data = images["4.9"]
-                if name != "op6xt-repack.sh":
-                    z.writestr(info, data)
-            z.writestr("op6xt-repack.sh", pathlib.Path(__file__).with_name("unified-repack.sh").read_bytes())
+                z.writestr(info, data)
+            for name, data in installer_entries.items():
+                z.writestr(name, data)
             # Keep root installers outside the boot ramdisk; copy signed APK bytes unchanged.
             for name, path in addons.items():
                 z.write(path, name, compress_type=zipfile.ZIP_STORED)
         for version, image in images.items():
-            (output/f"OrangeFox-OP6xT-{version}.img").write_bytes(image)
+            (output / release.image_name(version)).write_bytes(image)
     with zipfile.ZipFile(archive) as z:
         assert z.testzip() is None
         assert split_image(z.read("recovery.img"))[2] == ramdisk
+        assert len(z.namelist()) == len(set(z.namelist()))
+        assert z.read("META-INF/com/google/android/updater-script").strip() == b"#MAGISK"
+        for name in (INSTALLER, "customize.sh", "op6xt-repack.sh", "op6xt-android-install.sh", "op6xt-android-guard.sh"):
+            subprocess.run(["bash", "-n"], input=z.read(name), check=True)
+        for name, data in installer_entries.items():
+            assert z.read(name) == data
         for name, path in addons.items():
             assert z.namelist().count(name) == 1
             assert hashlib.sha256(z.read(name)).digest() == hashlib.sha256(path.read_bytes()).digest()
     (output/"SHA256SUMS").write_text("".join(
         f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
-        for p in sorted(output.iterdir()) if p.suffix in (".img", ".zip")))
+        for p in sorted(output / name for name in release.assets)))
     print("Both IMG files use exactly the same ramdisk; unified ZIP preserves ROM kernels.")
 
 if __name__ == "__main__":
@@ -167,5 +235,6 @@ if __name__ == "__main__":
     for arg in ("source", "kernels", "output"):
         parser.add_argument(arg, type=pathlib.Path)
     parser.add_argument("--root-assets", type=pathlib.Path)
+    parser.add_argument("--version", default=Release().version)
     args = parser.parse_args()
-    package(args.source, args.kernels, args.output, args.root_assets)
+    package(args.source, args.kernels, args.output, args.root_assets, Release(args.version))

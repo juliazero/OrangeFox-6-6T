@@ -5,7 +5,7 @@ root=Path(sys.argv[1]).resolve()
 recipe=Path(__file__).resolve().parent
 projects=('bootable/recovery','system/core','system/vold','system/security','system/update_engine','vendor/recovery','device/qcom/twrp-common')
 extras={'bootable/recovery':['gui/progressbar.cpp','gui/theme/common/languages/en.xml','gui/theme/common/languages/pl_PL.xml','gui/theme/portrait_hdpi/themes/styles/Dark.xml','minuitwrp/graphics_utils.cpp','minuitwrp/truetype.cpp'],
-        'system/security':['keystore2/Android.bp']}
+        'system/security':['keystore2/Android.bp'], 'system/vold':['fscryptpolicyget.cpp']}
 marker=root/'bootable/recovery/.op6xt-legacy-pie-stage.json'
 tracked=json.loads(marker.read_text())
 def git(project,*args):
@@ -46,15 +46,26 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
             ('prepare_pie_de.py',[]),
             ('prepare_stock_format.py',[]),
             ('prepare_fastbootd.py',[]),
+            ('prepare_crypto_startup.py',[]),
+            ('prepare_crypto_failure.py',[]),
+            ('prepare_diagnostic_adb.py',[]),
+            ('prepare_fbe_policy_probe.py',[]),
+            ('prepare_ota_fbe_check.py',[]),
         ):
             subprocess.run([sys.executable,str(recipe/name),str(target),*args],check=True)
     stage()
     def snapshot():
         return {str(p.relative_to(target)):hashlib.sha256(p.read_bytes()).hexdigest() for p in target.rglob('*') if p.is_file() and p.name!='.op6xt-legacy-pie-stage.json'}
     first=snapshot()
+    first_text={p:(target/p).read_bytes() for p in files}
     stage()
     second=snapshot()
-    assert first==second,sorted(k for k in first.keys()|second.keys() if first.get(k)!=second.get(k))
+    if first!=second:
+        import difflib
+        for p in sorted(k for k in first.keys()|second.keys() if first.get(k)!=second.get(k)):
+            if p in first_text:
+                print(''.join(difflib.unified_diff(first_text[p].decode().splitlines(True),(target/p).read_text().splitlines(True),fromfile='first/'+p,tofile='second/'+p))[:8000])
+        raise SystemExit('Repeated source stage differs')
     diff=[p for p in sorted(files) if (target/p).read_bytes()!=(root/p).read_bytes()]
     print('Differences against compiled source:',*diff,sep='\n',flush=True)
     if diff:

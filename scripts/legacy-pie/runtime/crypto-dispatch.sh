@@ -8,16 +8,27 @@ case "$role" in
  *) exit 2;;
 esac
 [ "$(getprop crypto.ready)" = 1 ] || exit 2
-case "$(getprop orangefox.op6xt.crypto_profile)" in
- modern) exec "$modern";;
- pie) ;;
+backend=$(getprop orangefox.op6xt.crypto_backend)
+profile=$(getprop orangefox.op6xt.crypto_profile)
+case "$backend:$profile" in
+ packaged:modern) exec "$modern";;
+ packaged:pie|pie-vendor:pie) ;;
  *) exit 2;;
 esac
 [ "$(getprop orangefox.op6xt.device)" = fajita ] && [ "$(getprop ro.boot.project_name)" = 18801 ] || exit 2
 case "$(getprop ro.boot.slot_suffix)" in _a|_b) ;; *) exit 2;; esac
 case "$(getprop keymaster_ver)" in 4.0|4.x) ;; *) exit 2;; esac
-case "$(getprop orangefox.op6xt.stock_profile):$(getprop ro.build.version.release):$(getprop ro.build.version.security_patch):$(getprop ro.vendor.build.security_patch)" in
- oos10:10:2021-07-01:2021-07-01|oos11:11:2021-11-01:2021-11-01) exec "$modern";;
- oos9:9:*) exec unshare -m /system/bin/op6xt-pie-inner.sh "$pie";;
+case "$backend" in
+ pie-vendor)
+   [ "$(getprop ro.build.version.release)" = 9 ] || exit 2
+   [ "$(getprop ro.vendor.build.security_patch)" = 2018-09-05 ] || exit 2
+   (cd /system/etc/op6xt-pie && sha256sum -c /system/etc/op6xt-pie.sha256 >/dev/null) || exit 2
+   exec unshare -m /system/bin/op6xt-pie-inner.sh "$pie";;
+ packaged)
+   # Keep the already validated OOS10/11 compatibility policy unchanged.
+   case "$(getprop orangefox.op6xt.crypto_identity):$(getprop ro.build.version.release):$(getprop ro.build.version.security_patch):$(getprop ro.vendor.build.security_patch)" in
+     oos10:10:2021-07-01:2021-07-01|los17:10:2021-04-05:2021-07-01|oos11:11:2021-11-01:2021-11-01) exec "$modern";;
+     *) exit 2;;
+   esac;;
  *) exit 2;;
 esac

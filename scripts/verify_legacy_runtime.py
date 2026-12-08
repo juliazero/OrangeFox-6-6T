@@ -25,6 +25,11 @@ def verify(image):
         return data
     for source,target in [('rom-profile.sh','op6xt-rom-profile.sh'),('crypto-dispatch.sh','op6xt-pie-dispatch.sh'),('pie-inner.sh','op6xt-pie-inner.sh'),('stage-pie.sh','op6xt-stage-pie.sh'),('ota-fakepartitions.sh','op6xt-ota-fakepartitions.sh'),('prepdecrypt.sh','prepdecrypt.sh')]:
         assert file('system/bin/'+target,True)==(rt/source).read_bytes(),f'Stale {target}'
+    # Verify both shared installers and runtime helpers were actually copied.
+    for source,target in [('unified-fstab.sh','op6xt-fstab.sh'),('unified-repack.sh','op6xt-repack.sh'),
+                          ('unified-ota-fbe-check.sh','op6xt-ota-fbe-check.sh'),('unified-fbe-common.sh','op6xt-fbe-common.sh')]:
+        assert file('system/bin/'+target,True)==(rt.parent.parent/source).read_bytes(),f'Stale {target}'
+    assert b'--version-only' in file('system/bin/fscryptpolicyget',True)
     assert file('system/etc/op6xt-pie.sha256')==(rt/'pie.sha256').read_bytes()
     q=file('init.recovery.qcom_decrypt.rc').decode();f=file('init.recovery.qcom_decrypt.fbe.rc').decode()
     for line,content in [('service qseecomd /system/bin/op6xt-pie-dispatch.sh qseecomd',q),('service keymaster-4-0-qti /system/bin/op6xt-pie-dispatch.sh keymaster4',q),('service gatekeeper-1-0-qti /system/bin/op6xt-pie-dispatch.sh gatekeeper',f),('    start keymaster-4-0-qti',q),('    start gatekeeper-1-0-qti',f)]:

@@ -24,9 +24,9 @@ Obtain the build artifacts from the [GitHub Actions workflow](../../actions/work
 
 | File | Purpose |
 | --- | --- |
-| `OrangeFox-OP6xT.zip` | Install or update recovery from an existing compatible recovery. Preserves each slot's ROM kernel and native first-stage ramdisk. |
-| `OrangeFox-OP6xT-4.9.img` | Temporary boot on compatible legacy 4.9-kernel firmware (such as stock OxygenOS 11 on the 6T). |
-| `OrangeFox-OP6xT-4.19.img` | Temporary boot on compatible 4.19-kernel ROMs. |
+| `OrangeFox-R12.0-v1.0.0-OP6xT.zip` | Unified recovery installer; also accepts Android root-manager installation on supported ROMs (experimental). Preserves ROM kernels and native first-stage ramdisks. |
+| `OrangeFox-R12.0-v1.0.0-OP6xT-4.9.img` | Temporary boot on compatible legacy 4.9-kernel firmware (such as stock OxygenOS 11 on the 6T). |
+| `OrangeFox-R12.0-v1.0.0-OP6xT-4.19.img` | Temporary boot on compatible 4.19-kernel ROMs. |
 | `SHA256SUMS` | Verify downloaded artifacts before use. |
 
 The kernel used for temporary boot must be compatible with the **active slot's firmware and ROM**. A 4.9 image is not interchangeable with a 4.19 image.
@@ -36,11 +36,23 @@ The kernel used for temporary boot must be compatible with the **active slot's f
 Back up important data and the boot images for both slots before installing. An unlocked bootloader is required for temporary boot.
 
 1. Choose the recovery image matching the active ROM's kernel generation.
-2. Enter the bootloader and temporarily boot the image with `fastboot boot OrangeFox-OP6xT-4.19.img` (or the 4.9 image where appropriate).
-3. From a compatible recovery, install `OrangeFox-OP6xT.zip` to install or update OrangeFox persistently. The generated installer ZIP is unsigned; if necessary, disable ZIP signature verification for this specific trusted, checksum-verified file.
+2. Enter the bootloader and temporarily boot the image with `fastboot boot OrangeFox-R12.0-v1.0.0-OP6xT-4.19.img` (or the 4.9 image where appropriate).
+3. From a compatible recovery, install `OrangeFox-R12.0-v1.0.0-OP6xT.zip` to install or update OrangeFox persistently. The generated installer ZIP is unsigned; if necessary, disable ZIP signature verification for this specific trusted, checksum-verified file.
 4. Reboot to recovery and verify that it starts and can access the expected storage.
 
 Do **not** flash the temporary-boot IMG directly to the boot partition. The installer repacks the ROM boot images instead. Installing recovery can overwrite an existing root installation; reinstall root separately if required. The installer does not format userdata, modify DTBO, or convert the partition layout. Switching between ROMs with different userdata encryption requirements may require a separate ROM-specific clean installation. Format Data deletes internal storage as well, including the optional root add-on files under Fox/FoxFiles. Reinstall the OrangeFox ZIP to restore those add-ons.
+
+### Install from Android (experimental)
+
+The same ZIP includes a one-shot Magisk / KernelSU / APatch installer entry. Select it in the root manager's local module installer. Android must be fully booted, the bootloader unlocked, and the A/B update engine idle. The Android path updates **only the currently running slot**, makes and verifies a full original boot backup under `/data/adb/orangefox-boot-backups/`, and does not reboot or change the selected slot. Reboot to recovery manually after a successful install.
+
+A module-manager receipt, if present, contains no runtime scripts or system overlay and may be removed. Recovery and root-manager paths use the same validated boot-image repacker. Root may be lost because recovery replaces the boot ramdisk; root add-ons are copied to `Fox/FoxFiles` before writing boot. Kernel-patched root is not guaranteed to remain functional. Unsupported boot layouts, unavailable OTA status, and pending OTA transitions cause a safe refusal; use the recovery method instead. Do not start an OTA while the installer is running.
+
+The root-manager entry points and read-only BusyBox repack path have been verified, but end-to-end installation inside each of the three manager apps still requires hardware validation. No universal root-preservation or ROM compatibility claim is made.
+
+### Userdata compatibility
+
+FBE V1 and V2 are detected from the on-disk fscrypt policy, rather than the Android version. The recovery also compares the installed ROM's fstab and checks ext4 compatibility. An incompatible filesystem or FBE policy is not automatically modified. A/B OTA installation warns about security patch downgrades and audits the new slot's actual FBE configuration before the automatic OTA reboot. Back up important data; a cross-policy migration may require an explicit clean installation.
 
 ## Retrofit Super backups
 
@@ -69,7 +81,9 @@ The following summarizes testing on a physical OnePlus 6T. Earlier results are n
 | OxygenOS 9.0.17 | V66: full OTA and automatic recovery reinstallation. V68: native 4.9.106 boot, DE and CE decryption (no credential and PIN), MTP and Format Data with active legacy crypto services. Earlier candidates also passed pattern, password and backup/restore. V73: clean EXT4 format, FBE and successful migration to OxygenOS 11 without formatting. |
 | OxygenOS 10.3.12 | FBE, MTP and backup/restore passed on earlier candidates with the stock 4.9.179 kernel. Not fully retested on V75. |
 | OxygenOS 11.1.2.2 | Password, PIN, pattern, MTP, backup/restore and full OTA passed on earlier candidates, including the stock 4.9.227 kernel. V73: successful upgrade from OxygenOS 9 on EXT4, recovery boot and decryption with the original password. |
-| LineageOS 22.2 / Android 15 (official, 2026-12-01) | V66: full OTA, automatic recovery reinstallation, native recovery boot, ROM detection and FBE. |
+| LineageOS 22.2 / Android 15 (official, 2026-12-01) | V106: native 4.9 boot, FBE V1 probe and PIN decryption, ADB/MTP, explicit Format Data on incompatible ext4. V107: unified ZIP installation on both slots with intact data mounts and root add-ons. Earlier builds passed full OTA. |
+| LineageOS 23.2 / Android 16 (unofficial, 2026-02-22) | V104: clean FBE V2 install, native 4.19 recovery, DE/CE decryption, ADB/MTP; OTA to LOS 24 with the original PIN and verified test-file digest. |
+| LineageOS 24.0 / Android 17 (unofficial, 2026-11-16) | V104: FBE V2 and OTA from LOS 23.2 with preserved data. V78: 4.19.325 temporary boot, PIN decryption, ZIP reinstallation, preserved internal storage mounts, Android boot and installed recovery boot with PIN decryption. Compact LZMA ramdisk for the verified kernel/DTB combination; offline clean-image installation and reinstallation passed. |
 | crDroid 11.12 / Android 15 (2025-12-24) | V65/V66: SquashFS vendor support, native recovery boot, ROM detection and FBE with kernel 4.9, including KernelSU Next. Full OTA tested during development. V75: fastbootd logical vendor flash, physical and critical firmware flash, SHA-256 readback and recovery reboot verified. Earlier FBE results require a ROM-compatible userdata installation. |
 | DerpFest 17 / Android 17 | V63/V64: static A/B OTA, native recovery boot, ROM detection and FBE with pattern. |
 | Evolution X 17 / Android 17 (12.3, 2026-10-29) | V59: FBE, 6×6 pattern, full A→B OTA, automatic recovery reinstallation, Android boot and installed recovery boot. V63: ROM release detection, both-slot Super backup and inactive restore. V62: active restore and invalid-backup rejection. |

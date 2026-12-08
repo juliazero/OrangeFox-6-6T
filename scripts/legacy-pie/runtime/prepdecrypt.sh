@@ -7,6 +7,9 @@ fail() { log "$*; crypto.ready remains 0"; exit 2; }
 setprop crypto.ready 0 || exit 2
 setprop orangefox.op6xt.crypto_profile none || exit 2
 setprop orangefox.op6xt.stock_profile unknown || exit 2
+setprop orangefox.op6xt.crypto_identity unknown || exit 2
+setprop orangefox.op6xt.crypto_backend none || exit 2
+setprop orangefox.op6xt.legacy_store_ready 0 || exit 2
 case "$(getprop ro.boot.slot_suffix)" in
   _a|_b) slot=$(getprop ro.boot.slot_suffix);;
   *) fail "invalid active slot";;
@@ -91,8 +94,30 @@ fi
 # The classifier runs while the real system and vendor are mounted read-only.
 . /system/bin/op6xt-rom-profile.sh
 identity=$(op6xt_stock_identity "$(getprop ro.boot.project_name)" "$(getprop fox_dynamic_device)" "$system_props" "$vendor_props" "$work/vendor/etc/vintf/manifest.xml") || fail "ROM identity check failed"
-profile=$(op6xt_crypto_profile "$identity" "$release" "$(getprop keymaster_ver)") || fail "unvalidated legacy crypto profile"
-if [ "$identity" = oos9 ]; then
+crypto_identity="$identity"
+if [ "$identity" = unknown ] && { [ "$release" = 9 ] || [ "$release" = 10 ] || [ "$release" = 11 ]; }; then
+  crypto_identity=$(op6xt_legacy_custom_identity "$(getprop ro.boot.project_name)" "$(getprop fox_dynamic_device)" "$system_props" "$vendor_props" "$work/vendor/etc/vintf/manifest.xml") || fail "custom ROM identity check failed"
+fi
+# System checksums are descriptive, not the Pie backend selection criterion.
+# A vendor component set must match the shipped integrity manifest before use.
+pie_hal=unverified
+if [ "$release" = 9 ]; then
+  sdk=$(read_prop ro.build.version.sdk "$system_props") || fail "missing or invalid SDK"
+  if op6xt_pie_hal_compatible "$(getprop ro.boot.project_name)" "$(getprop fox_dynamic_device)" "$release" "$sdk" "$(getprop keymaster_ver)" "$vendor_patch" "$work/vendor" "$work/vendor/etc/vintf/manifest.xml" /system/etc/op6xt-pie.sha256; then
+    pie_hal=verified
+  fi
+fi
+if [ "$crypto_identity" = los17 ]; then
+  [ "$system_patch:$vendor_patch" = 2021-04-05:2021-07-01 ] || fail "LOS17 patch level mismatch"
+  [ "$(read_prop ro.build.version.sdk "$system_props")" = 29 ] || fail "LOS17 SDK mismatch"
+fi
+if [ "$crypto_identity" = los18 ]; then
+  [ "$system_patch:$vendor_patch" = 2022-04-05:2021-11-01 ] || fail "LOS18 patch level mismatch"
+fi
+selection=$(op6xt_choose_crypto_backend "$crypto_identity" "$release" "$(getprop keymaster_ver)" "$pie_hal") || fail "unsupported crypto capabilities"
+backend=${selection%%:*}
+profile=${selection#*:}
+if [ "$backend" = pie-vendor ]; then
   /system/bin/op6xt-stage-pie.sh "$work/vendor" || fail "Pie bundle staging failed"
 fi
 cleanup || fail "cannot unmount ROM partitions"
@@ -126,6 +151,8 @@ cat "$tmp_prop" > /prop.default || fail "cannot write recovery property file"
 rm -f "$tmp_prop"
 log "ROM release=$release system=$system_patch vendor=${vendor_patch:-absent}"
 setprop orangefox.op6xt.stock_profile "$identity" || fail "cannot set ROM profile"
+setprop orangefox.op6xt.crypto_identity "$crypto_identity" || fail "cannot set crypto identity"
 setprop orangefox.op6xt.crypto_profile "$profile" || fail "cannot set crypto profile"
-log "selected stock=$identity crypto=$profile"
+setprop orangefox.op6xt.crypto_backend "$backend" || fail "cannot set crypto backend"
+log "selected stock=$identity identity=$crypto_identity crypto=$profile backend=$backend verified-pie-hal=$pie_hal"
 setprop crypto.ready 1 || fail "cannot enable crypto services"

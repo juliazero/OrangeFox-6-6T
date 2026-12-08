@@ -75,6 +75,11 @@ if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
   "$PYTHON3" "$tree/scripts/prepare_pie_de.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_stock_format.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_fastbootd.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_crypto_startup.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_crypto_failure.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_diagnostic_adb.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_fbe_policy_probe.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_ota_fbe_check.py" "$root"
   "$PYTHON3" "$tree/scripts/root_addons.py" "$root/.op6xt-assets"
   bash -c 'source "$1"; test "$FOX_VANILLA_BUILD:$OF_SUPPORT_ALL_BLOCK_OTA_UPDATES:$OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES:$OF_DONT_PATCH_ON_FRESH_INSTALLATION" = "0:1:1:1"' _ "$dest/vendorsetup.sh"
 fi

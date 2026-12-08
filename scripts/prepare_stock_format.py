@@ -27,7 +27,7 @@ new='''\tthe_wipe_fs = Fstab_File_System;
         LOGINFO("OP6xT: stock %s Format Data target: ext4\\n", stock.c_str());
     }
 \tBasePartition* base_partition = make_partition();'''
-if new not in s:
+if new.rsplit("\tBasePartition* base_partition = make_partition();",1)[0] not in s:
     assert s.count(old)==1
     s=s.replace(old,new,1)
     p.write_text(s,encoding='utf-8',newline='\n')

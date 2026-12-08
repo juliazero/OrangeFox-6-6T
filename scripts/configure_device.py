@@ -53,7 +53,7 @@ if device == "enchilada":
 
 if unified:
     scripts = pathlib.Path(__file__).parent
-    for source_name, target_name in [("unified-runatboot.sh", "runatboot.sh"), ("unified-fstab.sh", "op6xt-fstab.sh"), ("unified-repack.sh", "op6xt-repack.sh")]:
+    for source_name, target_name in [("unified-runatboot.sh", "runatboot.sh"), ("unified-fstab.sh", "op6xt-fstab.sh"), ("unified-repack.sh", "op6xt-repack.sh"), ("unified-ota-fbe-check.sh", "op6xt-ota-fbe-check.sh"), ("unified-fbe-common.sh", "op6xt-fbe-common.sh")]:
         target = root / "recovery/root/system/bin" / target_name
         shutil.copyfile(scripts / source_name, target)
         target.chmod(0o755)
@@ -70,3 +70,20 @@ if unified:
     if guard not in s:
         i = s.index('\n') + 1
         p.write_text(s[:i] + guard + s[i:], newline="\n")
+
+    # OP6xT single configfs owner: the recovery core init handles USB functions.
+    # Device rc only declares configfs and the hardware-supplied controller.
+    p = root / "recovery/root/init.recovery.usb.rc"
+    p.write_text("""# OP6xT: USB gadget is owned by recovery init.rc.
+on init
+    setprop sys.usb.configfs 1
+
+on property:ro.boot.usbcontroller=*
+    setprop sys.usb.controller ${ro.boot.usbcontroller}
+""", encoding="utf-8", newline="\n")
+    p = root / "recovery/root/init.recovery.qcom.rc"
+    s = p.read_text()
+    # Do not force USB OTG host role during peripheral gadget startup.
+    lines = s.splitlines(keepends=True)
+    assert sum("/power_supply/usb/otg_switch 1" in line for line in lines) == 1
+    p.write_text("".join(line for line in lines if "/power_supply/usb/otg_switch 1" not in line), encoding="utf-8", newline="\n")

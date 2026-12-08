@@ -13,8 +13,8 @@ export ORANGEFOX_JOBS=4
 bash build-local.sh "$HOME/fox_12.1" fajita 4.9
 python3 scripts/verify_source_replay.py "$HOME/fox_12.1"
 python3 scripts/package_unified.py build-output/fajita/4.9 prebuilt build-output/OP6xT
-python3 scripts/verify_images.py build-output/OP6xT 4.9 --only OrangeFox-OP6xT-4.9.img
-python3 scripts/verify_images.py build-output/OP6xT 4.19 --only OrangeFox-OP6xT-4.19.img
+python3 scripts/verify_images.py build-output/OP6xT 4.9 --only OrangeFox-R12.0-v1.0.0-OP6xT-4.9.img
+python3 scripts/verify_images.py build-output/OP6xT 4.19 --only OrangeFox-R12.0-v1.0.0-OP6xT-4.19.img
 (cd build-output/OP6xT && sha256sum -c SHA256SUMS)
 ```
 
@@ -34,6 +34,8 @@ The sync helper fetches the OrangeFox 12.1 branch. Source transformations valida
 - Diagnostic startup keeps the built-in UI available on partition discovery failure. The Pie-specific format guard releases isolated crypto-service mounts before formatting. The Pie DE stage uses the existing Keymaster HAL for verified legacy DE key blobs on the stock OOS 9 kernel, without modifying on-disk key blobs or changing CE credential validation.
 - The Super backup/restore stages register the complete slot-specific retrofit group, require SHA-256 sidecars and restore using exclusive block access with readback verification. ROM version detection reads distribution-specific installed build properties.
 - Root add-ons are fetched from pinned official release assets, checked by SHA-256, and packaged without automatic root installation.
+- The unified ZIP dispatches Android installations through Magisk's update-binary or the root manager's customize.sh. Recovery retains its two-slot path; Android selects only the running slot and requires a verified persistent backup, idle update engine, and a final pre-write check. No root module overlay is installed.
+- `bash scripts/test_unified_helpers.sh` exercises FBE parsing and mocked OTA/slot safety checks. Packaging runs this test, validates generated shell syntax and checks the actual shared runtime scripts inside both ramdisks.
 - The packager verifies boot header v1 IDs, kernel LZMA support, 64 MiB image limits and the legacy runtime. Both images contain the same ramdisk. The installer checks both slots before writing and verifies boot image readback. A two-slot write is not atomic; keep independent backups.
 
 The normal build does not automatically publish a release or flash a phone. Local hardware diagnostics and development logs are excluded from Git.
@@ -46,7 +48,7 @@ See the [README](README.md#compatibility-and-validation). V64 passed a clean ful
 
 Open Actions → Prepare OrangeFox release → Run workflow on the android-12.1 branch.
 
-- **version**: enter a version without a leading v, for example 1.0.0-beta.1 or 1.0.0. The release tag is v followed by the version. This is the distribution version, separate from the upstream OrangeFox R12.0 version displayed by recovery.
+- **version**: enter a version without a leading v, for example 1.0.0-beta.1 or 1.0.0. The release tag is v followed by the version. The selected version is passed to the packager and determines all three asset names, both installer banners and module metadata, including a calculated versionCode. Pre-release suffixes alpha.N, beta.N and rc.N (N=1..29) are supported. The default local build version is defined in scripts/release_version.py. This is the distribution version, separate from the upstream OrangeFox R12.0 version displayed by recovery.
 - **action**: artifact (build only), draft (default, review before publication), or publish (create and publish after all checks).
 - **prerelease**: enabled by default for beta builds; disable for stable releases.
 
