@@ -52,6 +52,45 @@ class Release:
             f"Based on OrangeFox {BASE_VERSION}",
         )
 
+def next_version(mode, manual, existing):
+    """Use numeric SemVer order, including reserved release tags."""
+    if mode == "manual":
+        if not manual:
+            raise ValueError("Enter a manual version without the leading v.")
+        return Release(manual).version
+    if mode not in ("patch", "minor", "major"):
+        raise ValueError(f"Unknown version mode: {mode}")
+
+    stable = []
+    preview = []
+    for tag in existing:
+        if not tag.startswith("v"):
+            continue
+        try:
+            version = Release(tag[1:]).version
+        except ValueError:
+            continue
+        core = tuple(map(int, version.partition("-")[0].split(".")))
+        (preview if "-" in version else stable).append(core)
+
+    # Until the first stable release, promote the highest preview core
+    # (or the default local version) when patch is selected.
+    base = max(stable) if stable else max(preview, default=tuple(map(int, DEFAULT_VERSION.split("."))))
+    major, minor, patch = base
+    if mode == "major":
+        result = (major + 1, 0, 0)
+    elif mode == "minor":
+        result = (major, minor + 1, 0)
+    elif stable:
+        result = (major, minor, patch + 1)
+    else:
+        result = base
+    return Release(".".join(map(str, result))).version
+
+
 if __name__ == "__main__":
-    release = Release(sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else DEFAULT_VERSION)
-    print(release.stem)
+    if len(sys.argv) == 4 and sys.argv[1] == "--next":
+        print(next_version(sys.argv[2], sys.argv[3], sys.stdin.read().splitlines()))
+    else:
+        release = Release(sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else DEFAULT_VERSION)
+        print(release.stem)

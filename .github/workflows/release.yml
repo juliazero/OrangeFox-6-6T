@@ -3,11 +3,21 @@ name: Prepare OrangeFox release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: Release version (e.g. 1.0.0-beta.1 or 1.0.0)
-        type: string
+      version_mode:
+        description: Version increment (or manual version)
+        type: choice
         required: true
-        default: '1.0.0'
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+          - manual
+      version:
+        description: Manual version, without v (only used in manual mode)
+        type: string
+        required: false
+        default: ''
       action:
         description: Build only, create a draft, or publish immediately
         type: choice
@@ -18,9 +28,9 @@ on:
           - draft
           - publish
       prerelease:
-        description: Mark the release as a pre-release (recommended for beta builds)
+        description: Mark as pre-release (automatic for alpha, beta and RC versions)
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -34,6 +44,8 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,7 +54,8 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION_MODE: ${{ inputs.version_mode }}
+          MANUAL_VERSION: ${{ inputs.version }}
           RELEASE_ACTION: ${{ inputs.action }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
@@ -51,31 +64,30 @@ jobs:
             echo "::error::Select the android-12.1 branch."
             exit 1
           fi
-          python3 scripts/release_version.py "$VERSION"
-          if [[ -z "$VERSION" ]]; then
-            echo "::error::Release version cannot be empty."
-            exit 1
-          fi
-          if [[ "$VERSION" == *-* && "$PRERELEASE" != true && "$RELEASE_ACTION" != artifact ]]; then
-            echo "::error::Pre-release versions must be marked as pre-release."
-            exit 1
-          fi
+          python3 scripts/test_release_version.py
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          VERSION="$(printf '%s\n%s\n' "$tags" "$releases" | python3 scripts/release_version.py --next "$VERSION_MODE" "$MANUAL_VERSION")"
           tag="v$VERSION"
           if [[ "$RELEASE_ACTION" != artifact ]]; then
-            tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
-            releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
             if grep -Fxq "$tag" <<< "$tags" || grep -Fxq "$tag" <<< "$releases"; then
               echo "::error::Tag or release $tag already exists."
               exit 1
             fi
           fi
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE=true
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          printf 'Selected version: %s (%s)\n' "$tag" "$VERSION_MODE" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: prepare
     uses: ./.github/workflows/build.yml
     with:
-      version: ${{ inputs.version }}
+      version: ${{ needs.prepare.outputs.version }}
 
   release:
     if: inputs.action != 'artifact'
@@ -93,7 +105,7 @@ jobs:
           path: release-files
       - name: Verify release assets
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           python3 scripts/prepare_release.py release-files "$VERSION"
@@ -102,7 +114,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_ACTION: ${{ inputs.action }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
           set -euo pipefail
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
