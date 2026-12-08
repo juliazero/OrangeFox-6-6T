@@ -44,13 +44,19 @@ class Release:
         return (self.zip_name, self.image_name("4.9"), self.image_name("4.19"))
 
     @property
+    def manager_name(self):
+        return f"OrangeFox {BASE_VERSION} Installer v{self.version}"
+
+    @property
+    def manager_author(self):
+        return f"{AUTHOR} for OnePlus 6 / 6T"
+
+    @property
     def banner(self):
-        return (
-            f"OrangeFox Recovery {self.version}",
-            "OnePlus 6 / 6T",
-            f"Maintained by {AUTHOR}",
-            f"Based on OrangeFox {BASE_VERSION}",
-        )
+        # Match the native two-line root-manager header.
+        lines = (self.manager_name, f"by {self.manager_author}")
+        border = "*" * (max(map(len, lines)) + 2)
+        return (border, *lines, border)
 
 def next_version(mode, manual, existing):
     """Use numeric SemVer order, including reserved release tags."""

@@ -36,12 +36,16 @@ if entries != expected:
     raise SystemExit("Incomplete release manifest")
 with zipfile.ZipFile(folder / release.zip_name) as archive:
     metadata = dict(line.split("=", 1) for line in archive.read("module.prop").decode().splitlines() if "=" in line)
-    if (metadata.get("version"), metadata.get("versionCode"), metadata.get("author")) != (release.version, str(release.version_code), AUTHOR):
+    if (metadata.get("version"), metadata.get("versionCode"), metadata.get("author")) != (release.version, str(release.version_code), release.manager_author):
         raise SystemExit("Installer metadata does not match release")
-    for entry in (INSTALLER, "op6xt-android-install.sh"):
-        script = archive.read(entry).decode()
-        if not all(line in script for line in release.banner):
-            raise SystemExit(f"Release banner mismatch: {entry}")
+    if metadata.get("name") != release.manager_name:
+        raise SystemExit("Root-manager header mismatch")
+    if not all(line in archive.read(INSTALLER).decode() for line in release.banner):
+        raise SystemExit("Recovery installer banner mismatch")
+    if any(line in archive.read("op6xt-android-install.sh").decode() for line in release.banner):
+        raise SystemExit("Duplicate root-manager installer banner")
+    if "first switch the slot before rebooting" in archive.read(INSTALLER).decode():
+        raise SystemExit("Obsolete manual slot-switch instruction")
     image = (folder / release.image_name("4.9")).read_bytes()
     if archive.read("recovery.img") != image:
         raise SystemExit("ZIP recovery image differs from 4.9 asset")

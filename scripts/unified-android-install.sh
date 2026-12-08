@@ -43,19 +43,30 @@ cleanup() {
 }
 trap cleanup EXIT
 work=$(mktemp -d /data/adb/orangefox-install.XXXXXX) || fail "cannot create staging directory"
-"$bb" unzip -o "$zip" recovery.img magiskboot op6xt-repack.sh op6xt-android-guard.sh -d "$work" || fail "ZIP extraction failed"
+log=$(mktemp /data/adb/orangefox-install.log.XXXXXX) || fail "cannot create installation log"
+echo "- Preparing installation"
+echo "- Detailed log: $log"
+quiet_run() {
+    "$@" >> "$log" 2>&1 || { tail -n 40 "$log" >&2; return 1; }
+}
+quiet_run "$bb" unzip -oq "$zip" recovery.img magiskboot op6xt-repack.sh op6xt-android-guard.sh -d "$work" || fail "ZIP extraction failed"
 chmod 0700 "$work/magiskboot"
 [ -s "$work/recovery.img" ] && [ -s "$work/op6xt-repack.sh" ] &&
     [ -s "$work/op6xt-android-guard.sh" ] || fail "incomplete ZIP"
 . "$work/op6xt-android-guard.sh"
-android_slot_idle "$slot" || fail "OTA state or boot slot cannot be verified; install from recovery"
+plan=$(android_install_plan) || fail "OTA state or boot slot cannot be verified; install from recovery"
+case "$plan" in
+  idle:"$slot":"$slot") target=$slot;;
+  post-ota:"$slot":_a|post-ota:"$slot":_b) target=${plan##*:}; [ "$target" != "$slot" ] || fail "invalid OTA target";;
+  *) fail "invalid installation plan";;
+esac
 backups=/data/adb/orangefox-boot-backups
 mkdir -p "$backups" || fail "cannot create backup root"
 [ ! -L "$backups" ] || fail "invalid backup root"
 chmod 0700 "$backups"
-backup="$backups/$(date +%Y%m%d-%H%M%S)-${slot#_}"
+backup="$backups/$(date +%Y%m%d-%H%M%S)-${target#_}"
 # Leave the official recovery add-ons available after an installation removes root.
-"$bb" unzip -o "$zip" 'sdcard/Fox/FoxFiles/*.zip' -d "$work" || fail "cannot extract root add-ons"
+quiet_run "$bb" unzip -oq "$zip" 'sdcard/Fox/FoxFiles/*.zip' -d "$work" || fail "cannot extract root add-ons"
 media=/data/media/0
 [ -d "$media" ] && [ ! -L "$media" ] || fail "unlock internal storage first"
 for dir in "$media/Fox" "$media/Fox/FoxFiles"; do
@@ -63,7 +74,7 @@ for dir in "$media/Fox" "$media/Fox/FoxFiles"; do
     if [ ! -d "$dir" ]; then
         mkdir "$dir" && chown 1023:1023 "$dir" && chmod 0770 "$dir" ||
             fail "cannot prepare add-on directory"
-        command -v restorecon >/dev/null && restorecon "$dir" || true
+        command -v restorecon >/dev/null && restorecon "$dir" >> "$log" 2>&1 || true
     fi
 done
 for name in Magisk.zip uninstall.zip APatch.zip APatch-uninstall.zip; do
@@ -77,14 +88,23 @@ for name in Magisk.zip uninstall.zip APatch.zip APatch-uninstall.zip; do
         rm -f "$tmp"
         fail "cannot install add-on: $name"
     fi
-    command -v restorecon >/dev/null && restorecon "$dst" || true
+    command -v restorecon >/dev/null && restorecon "$dst" >> "$log" 2>&1 || true
 done
-# Recheck after extracting/copying files; update_engine must still be idle.
-android_slot_idle "$slot" || fail "OTA state or slot changed during preparation"
-echo "- Installing only the running ROM slot: $slot"
+# Reject any change in OTA state, running slot or selected target.
+android_plan_matches "$plan" || fail "OTA state or slot changed during preparation"
+case "$plan" in
+  idle:*) echo "- Installing recovery on the running slot: $target";;
+  post-ota:*) echo "- Completed OTA detected. Installing recovery on the new slot: $target"
+              echo "- Preserving the running slot: $slot";;
+esac
 echo "- Original boot backup: $backup"
 echo "- Recovery installation may remove existing root. Reboot to recovery first."
 # Use the same verified image merge and rollback as the recovery ZIP.
-OP6XT_WORK_ROOT=/data/adb OP6XT_BUSYBOX="$bb" /system/bin/sh "$work/op6xt-repack.sh"     image "$work/magiskboot" "$work/recovery.img" "$backup" "$slot" ||
-    fail "recovery installation failed; check the log and backups"
-echo "- OrangeFox installed and verified. Reboot to recovery manually."
+echo "- Backing up, repacking and verifying boot image"
+OP6XT_WORK_ROOT=/data/adb OP6XT_BUSYBOX="$bb" OP6XT_ANDROID_PLAN="$plan" \
+    quiet_run /system/bin/sh "$work/op6xt-repack.sh" image "$work/magiskboot" "$work/recovery.img" "$backup" "$target" ||
+    fail "recovery installation failed; see $log"
+case "$plan" in
+  post-ota:*) echo "- OrangeFox installed on the updated slot. You can now reboot to recovery.";;
+  *) echo "- OrangeFox installed and verified. Reboot to recovery manually.";;
+esac

@@ -92,16 +92,14 @@ def root_installer_entries(release):
         raise ValueError("Missing SKIPUNZIP marker")
     return {
         "op6xt-repack.sh": (here / "unified-repack.sh").read_bytes(),
-        "op6xt-android-install.sh": (here / "unified-android-install.sh").read_text().replace(
-            "#!/system/bin/sh\n", "#!/system/bin/sh\n" +
-            "".join(f'echo "{line}"\n' for line in release.banner), 1).encode(),
+        "op6xt-android-install.sh": (here / "unified-android-install.sh").read_bytes(),
         "op6xt-android-guard.sh": (here / "unified-android-guard.sh").read_bytes(),
         "customize.sh": customize.replace("SKIPUNZIP=1\n", "SKIPUNZIP=1\n"+root_dispatch()+"\n", 1).encode(),
         "module.prop": (
             "id=orangefox_op6xt_installer\n"
-            "name=OrangeFox Recovery Installer (OP6xT)\n"
-            f"version={release.version}\nversionCode={release.version_code}\nauthor={AUTHOR}\n"
-            f"description=Based on OrangeFox {BASE_VERSION}; one-shot recovery installer. No runtime modifications. Safe to remove after installation.\n"
+            f"name={release.manager_name}\n"
+            f"version={release.version}\nversionCode={release.version_code}\nauthor={release.manager_author}\n"
+            f"description=Based on OrangeFox {BASE_VERSION}; one-shot recovery installer. No runtime modifications; temporary KernelSU entry is removed on reboot.\n"
         ).encode(),
     }
 
@@ -129,6 +127,28 @@ def patch_installer(text, slot_code, release):
     if "repack boot.img" not in text[start:end] or "ramdisk-ofrp.cpio" not in text[start:end]:
         raise ValueError("Unexpected upstream AB installer")
     text = preserve_storage_mounts(text[:start] + slot_code + "\n\n" + text[end:])
+    # Quiet ZIP extraction; preserve the exit code and stderr.
+    extraction = '   unzip -o "$ZIPFILE"\n'
+    if text.count(extraction) != 1:
+        raise ValueError("Unexpected ZIP extraction command")
+    text = text.replace(extraction, '   unzip -oq "$ZIPFILE" || abort "ZIP extraction failed."\n', 1)
+    # Copy the low-level repack log separately from the normal recovery log.
+    log_copy = 'cp -a /tmp/recovery.log $internal_SD/Fox/logs/install.log'
+    if text.count(log_copy) != 1:
+        raise ValueError("Unexpected recovery log backup")
+    text = text.replace(log_copy, log_copy +
+                        '\n\t\t[ -z "$OP6XT_INSTALL_LOG" ] || cp "$OP6XT_INSTALL_LOG" "$internal_SD/Fox/logs/boot-install.log"', 1)
+    # The ROM updater already selects the next boot slot. Never instruct
+    # users to switch it manually after installing OrangeFox.
+    slot_hint = (
+        r'(?m)^[ \t]*if \[ "\$FOX_VIRTUAL_AB_DEVICE" != "1" \]; then[ \t]*\n'
+        r'[ \t]*ui_print "- If you have just flashed a ROM, first switch the slot before rebooting OrangeFox\."[ \t]*\n'
+        r'(?:[ \t]*ui_print " "[ \t]*\n)*'
+        r'[ \t]*fi[ \t]*\n'
+    )
+    text, count = re.subn(slot_hint, "", text)
+    if count != 1:
+        raise ValueError("Unexpected upstream manual slot-switch hint")
     old_banner = (
         '\tui_print "*************************************"\n'
         '\tui_print "*** |OrangeFox Recovery Project|  ***"\n'
@@ -145,11 +165,11 @@ def patch_installer(text, slot_code, release):
     if not text.startswith("#!/system/bin/sh\n"):
         raise ValueError("Unexpected installer interpreter")
     dispatch = root_dispatch()
-    entry = r'''if [ "$(getprop sys.boot_completed)" = 1 ] && [ "$(getprop ro.bootmode)" != recovery ]; then
-    op6xt_android_dispatch "$3"
-    exit $?
-fi
-'''
+    entry = (
+        'if [ "$(getprop sys.boot_completed)" = 1 ] && [ "$(getprop ro.bootmode)" != recovery ]; then\n'
+        + "".join(f'    echo "{line}"\n' for line in release.banner)
+        + '    op6xt_android_dispatch "$3"\n    exit $?\nfi\n'
+    )
     return text.replace("#!/system/bin/sh\n", "#!/system/bin/sh\n"+dispatch+"\n"+entry, 1)
 
 def preserve_storage_mounts(text):

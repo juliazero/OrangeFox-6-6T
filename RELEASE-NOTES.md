@@ -3,7 +3,7 @@
 - Dynamic FBE V1/V2 policy detection; explicit incompatible filesystem and policy safeguards.
 - Warn about security patch downgrades and target-ROM encryption incompatibility during A/B installation.
 - Consolidated boot repacking and read-only filesystem helpers; removed unused vendor_boot installer branches.
-- Experimental unified Android installation entry for Magisk, APatch and KernelSU. Android mode writes only the running slot after backup and verified preflight. Existing root may need reinstallation.
+- Experimental unified Android installation entry for Magisk, APatch and KernelSU. Android mode writes only the running slot when idle, or the updated slot after OTA before reboot, with a verified backup and preflight. Existing root may need reinstallation.
 - Preserve recovery settings when installing the ZIP. Keep the optional root add-ons available after an Android installation.
 - Automatically version the ZIP, both IMG files, installer banners, module metadata and SHA256SUMS using the release workflow input.
 

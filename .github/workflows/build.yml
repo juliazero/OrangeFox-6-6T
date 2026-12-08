@@ -22,9 +22,6 @@ on:
         description: Distribution version (empty uses the source default)
         type: string
         default: ''
-  push:
-    branches: [android-12.1, main]
-    paths-ignore: ['**.md']
 permissions:
   contents: read
 concurrency:

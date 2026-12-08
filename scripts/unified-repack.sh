@@ -351,13 +351,17 @@ install)
         op6xt_sha256 "$work/prepared$slot.img" > "$work/prepared$slot.sha256" || fail "cannot hash staged boot"
         printf '%s\n' "$original_hash" > "$work/original$slot.sha256"
     done
-    # Android mode uses only one active slot, with a persistent backup.
+    # Android mode uses exactly one planned slot, with a persistent backup.
     # A new OTA could have started while preparing/compressing the image.
     if [ "${OP6XT_WORK_ROOT:-/tmp}" = /data/adb ]; then
         case "$selected" in _a|_b) ;; *) fail "Android install must select one slot";; esac
         [ -n "$backup" ] || fail "Android install requires a persistent boot backup"
         . "$(dirname "$0")/op6xt-android-guard.sh" || fail "missing Android OTA guard"
-        android_slot_idle "$selected" || fail "OTA or active slot changed; no boot image written"
+        plan=${OP6XT_ANDROID_PLAN:-}
+        [ "${plan##*:}" = "$selected" ] || fail "Android target does not match installation plan"
+        android_plan_matches "$plan" || fail "OTA or slot changed; no boot image written"
+        [ "$(op6xt_sha256 "/dev/block/by-name/boot$selected")" = "$(cat "$work/original$selected.sha256")" ] ||
+            fail "Android target changed during final preflight"
     fi
     written=""
     for slot in $slots; do
