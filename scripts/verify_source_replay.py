@@ -51,6 +51,9 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
             ('prepare_diagnostic_adb.py',[]),
             ('prepare_fbe_policy_probe.py',[]),
             ('prepare_ota_fbe_check.py',[]),
+            ('prepare_sideload_performance.py',[]),
+            ('prepare_sideload_cleanup.py',[]),
+            ('prepare_sideload_progress.py',[]),
         ):
             subprocess.run([sys.executable,str(recipe/name),str(target),*args],check=True)
     stage()
