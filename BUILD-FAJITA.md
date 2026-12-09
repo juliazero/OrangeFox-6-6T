@@ -53,4 +53,4 @@ Open Actions → Prepare OrangeFox release → Run workflow on the android-12.1 
 - **action**: artifact (build only), draft (default, review before publication), or publish (create and publish after all checks).
 - **prerelease**: off by default; automatically enabled for alpha, beta and RC suffixes. Optional for numeric-only versions.
 
-The workflow calls the same build used for normal CI and verifies all three recovery images/archives against the SHA256SUMS manifest before creating a release at the exact built commit. Existing tags/releases are never overwritten. Update RELEASE-NOTES.md before a new release. A draft can be published later from GitHub Releases without rebuilding.
+The workflow calls the same build used for normal CI and verifies all three recovery images/archives against the SHA256SUMS manifest before creating a release at the exact built commit. Existing tags/releases are never overwritten. Release notes are generated from non-merge commit subjects since the previous reachable release tag, followed by the installation link. Use concise, descriptive commit subjects. A draft can be published later from GitHub Releases without rebuilding.
