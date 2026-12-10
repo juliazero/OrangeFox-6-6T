@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
     device=target/'device/oneplus/fajita'
     (device/'recovery/root/system/bin').mkdir(parents=True)
     (device/'recovery/root/system/etc').mkdir(parents=True)
-    for name in ('qseecomd','android.hardware.keymaster@4.0-service-qti','android.hardware.gatekeeper@1.0-service-qti'):
+    for name in ('qseecomd','android.hardware.keymaster@3.0-service-qti','android.hardware.keymaster@4.0-service-qti','android.hardware.gatekeeper@1.0-service-qti'):
         shutil.copyfile(recipe.parent/'recovery/root/system/bin'/name,device/'recovery/root/system/bin'/name)
     def stage():
         subprocess.run([sys.executable,str(recipe/"prepare_shared_gutters.py"),str(target),"--restore"],check=True)
@@ -49,12 +49,15 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
             ('prepare_fastbootd.py',[]),
             ('prepare_crypto_startup.py',[]),
             ('prepare_crypto_failure.py',[]),
+            ('prepare_km_readiness.py',[]),
+            ('prepare_km3_legacy.py',[]),
             ('prepare_diagnostic_adb.py',[]),
             ('prepare_fbe_policy_probe.py',[]),
             ('prepare_ota_fbe_check.py',[]),
             ('prepare_sideload_performance.py',[]),
             ('prepare_sideload_cleanup.py',[]),
             ('prepare_sideload_progress.py',[]),
+            ('prepare_sideload_buffers.py',[]),
             ('prepare_theme_color_order.py',[]),
             ('prepare_ui_layout.py',[]),
             ('prepare_glyph_clipping.py',[]),

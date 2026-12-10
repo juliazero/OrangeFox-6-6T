@@ -73,14 +73,21 @@ if unified:
     target = root / "recovery/root/system/bin/op6xt-ota-fakepartitions.sh"
     shutil.copyfile(scripts / "legacy-pie/runtime/ota-fakepartitions.sh", target)
     target.chmod(0o755)
-    # Keep upstream behavior for other hardware, but do not create zero-size
-    # backing images during early boot on fajita.
+    # Unified OTA handles absent partitions on demand. The old service
+    # loops forever and must never create backing files during recovery boot.
     p = root / "recovery/root/system/bin/patchfakepartitions-service.sh"
-    s = p.read_text()
-    guard = '[ "$(getprop ro.boot.project_name)" != 18801 ] || exit 0\n'
-    if guard not in s:
-        i = s.index('\n') + 1
-        p.write_text(s[:i] + guard + s[i:], newline="\n")
+    p.write_text("#!/system/bin/sh\n# Legacy boot-time fake partitions disabled.\nexit 0\n", newline="\n")
+
+    # Select exactly one declared Keymaster HAL before hwservicemanager starts.
+    # Both variants are immutable templates; never declare an unstarted HAL.
+    manifest = root / "recovery/root/vendor/etc/vintf/manifest.xml"
+    source = manifest.read_bytes()
+    start = source.index(b"<name>android.hardware.keymaster</name>")
+    end = source.index(b"</hal>", start)
+    km4 = source[start:end]
+    assert km4.count(b"4.0") == 2
+    for version, data in [("3", source[:start] + km4.replace(b"4.0", b"3.0") + source[end:]), ("4", source)]:
+        (manifest.parent.parent / ("op6xt-manifest-km" + version + ".xml")).write_bytes(data)
 
     # OP6xT single configfs owner: the recovery core init handles USB functions.
     # Device rc only declares configfs and the hardware-supplied controller.
@@ -97,4 +104,11 @@ on property:ro.boot.usbcontroller=*
     # Do not force USB OTG host role during peripheral gadget startup.
     lines = s.splitlines(keepends=True)
     assert sum("/power_supply/usb/otg_switch 1" in line for line in lines) == 1
-    p.write_text("".join(line for line in lines if "/power_supply/usb/otg_switch 1" not in line), encoding="utf-8", newline="\n")
+    assert sum(line.strip() == "start patchfakepartitions-service" for line in lines) == 1
+    p.write_text("".join(line for line in lines if "/power_supply/usb/otg_switch 1" not in line and line.strip() != "start patchfakepartitions-service"), encoding="utf-8", newline="\n")
+    with p.open("a", encoding="utf-8", newline="\n") as f:
+        f.write("\n# Select the RAM-backed VINTF manifest before on init.\n"
+                "on early-init && property:ro.boot.project_name=17819\n"
+                "    copy /vendor/etc/op6xt-manifest-km3.xml /vendor/etc/vintf/manifest.xml\n"
+                "on early-init && property:ro.boot.project_codename=enchilada\n"
+                "    copy /vendor/etc/op6xt-manifest-km3.xml /vendor/etc/vintf/manifest.xml\n")

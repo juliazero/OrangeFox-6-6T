@@ -93,10 +93,14 @@ if [ "$vendor_patch_present" = 1 ]; then
 fi
 # The classifier runs while the real system and vendor are mounted read-only.
 . /system/bin/op6xt-rom-profile.sh
-identity=$(op6xt_stock_identity "$(getprop ro.boot.project_name)" "$(getprop fox_dynamic_device)" "$system_props" "$vendor_props" "$work/vendor/etc/vintf/manifest.xml") || fail "ROM identity check failed"
+vendor_manifest="$work/vendor/etc/vintf/manifest.xml"
+if [ "$(getprop orangefox.op6xt.device)" = enchilada ] && [ ! -f "$vendor_manifest" ]; then
+  vendor_manifest="$work/vendor/manifest.xml"
+fi
+identity=$(op6xt_stock_identity "$(getprop ro.boot.project_name)" "$(getprop fox_dynamic_device)" "$system_props" "$vendor_props" "$vendor_manifest") || fail "ROM identity check failed"
 crypto_identity="$identity"
 if [ "$identity" = unknown ] && { [ "$release" = 9 ] || [ "$release" = 10 ] || [ "$release" = 11 ]; }; then
-  crypto_identity=$(op6xt_legacy_custom_identity "$(getprop ro.boot.project_name)" "$(getprop fox_dynamic_device)" "$system_props" "$vendor_props" "$work/vendor/etc/vintf/manifest.xml") || fail "custom ROM identity check failed"
+  crypto_identity=$(op6xt_legacy_custom_identity "$(getprop ro.boot.project_name)" "$(getprop fox_dynamic_device)" "$system_props" "$vendor_props" "$vendor_manifest") || fail "custom ROM identity check failed"
 fi
 # System checksums are descriptive, not the Pie backend selection criterion.
 # A vendor component set must match the shipped integrity manifest before use.
@@ -114,7 +118,36 @@ fi
 if [ "$crypto_identity" = los18 ]; then
   [ "$system_patch:$vendor_patch" = 2022-04-05:2021-11-01 ] || fail "LOS18 patch level mismatch"
 fi
-selection=$(op6xt_choose_crypto_backend "$crypto_identity" "$release" "$(getprop keymaster_ver)" "$pie_hal") || fail "unsupported crypto capabilities"
+km3_generation=none
+case "$crypto_identity" in
+ enchilada-*) km3_generation=$(op6xt_km3_generation "$crypto_identity" "$release" "$(getprop keymaster_ver)") || fail "legacy identity/release mismatch";;
+esac
+setprop orangefox.op6xt.km3_generation none || fail "cannot reset KM3 generation"
+# A manifest entry for a missing service can block Keystore2 indefinitely.
+# Do not start crypto on unknown or mismatched HAL versions.
+case "$(getprop orangefox.op6xt.device):$(getprop keymaster_ver)" in
+ enchilada:3.0)
+   [ -x /system/bin/android.hardware.keymaster@3.0-service-qti ] || fail "KM3 service absent"
+   cmp -s /vendor/etc/op6xt-manifest-km3.xml /vendor/etc/vintf/manifest.xml || fail "KM3 manifest not selected before hwservicemanager"
+   if [ "$km3_generation" = none ]; then
+   # Match the exact HAL service and implementation against the known bundle.
+   [ "$(sha256sum "$work/vendor/bin/hw/android.hardware.keymaster@3.0-service-qti" | cut -d ' ' -f1)" = abff9bbe80a19b63d1f268abe1e03442ed839b3d4648de9208764c7fc2db04a0 ] || fail "unverified KM3 vendor service"
+   [ "$(sha256sum "$work/vendor/lib64/hw/android.hardware.keymaster@3.0-impl-qti.so" | cut -d ' ' -f1)" = 16ee6adb05c0d5753fa6add9ec2330a341cc3949561cc4050b22ab92e801958a ] || fail "unverified KM3 vendor implementation"
+   else
+     /system/bin/op6xt-stage-km3.sh "$work/vendor" "$km3_generation" || fail "legacy KM3 bundle staging failed"
+   fi
+   ;;
+ fajita:4.0|fajita:4.x)
+   cmp -s /vendor/etc/op6xt-manifest-km4.xml /vendor/etc/vintf/manifest.xml || fail "KM4 manifest mismatch"
+   ;;
+ *) fail "unsupported or mismatched device Keymaster version";;
+esac
+if [ "$km3_generation" != none ]; then
+  case "$crypto_identity" in enchilada-los18) selection=km3-vendor:modern;; *) selection=km3-vendor:pie;; esac
+  setprop orangefox.op6xt.km3_generation "$km3_generation" || fail "cannot set KM3 generation"
+else
+  selection=$(op6xt_choose_crypto_backend "$crypto_identity" "$release" "$(getprop keymaster_ver)" "$pie_hal") || fail "unsupported crypto capabilities"
+fi
 backend=${selection%%:*}
 profile=${selection#*:}
 if [ "$backend" = pie-vendor ]; then

@@ -1,0 +1,434 @@
+{
+    "device":  "enchilada",
+    "project":  "17819",
+    "validation":  "remote payload operation SHA256; physical FBE not tested",
+    "profiles":  {
+                     "oos8":  {
+                                  "url":  "https://otafsg1.h2os.com/patch/amazone2/GLO/OnePlus6Oxygen/OnePlus6Oxygen_22.O.15_GLO_015_1808102118/OnePlus6Oxygen_22_OTA_015_all_1808102118_770880.zip",
+                                  "zip_size":  1530616428,
+                                  "manifest_sha256":  "86853d5b5a0c4d9e7045c576f53ddf68d38b52c44aa965b671da8584897dfdfb",
+                                  "partitions":  [
+                                                     "LOGO",
+                                                     "abl",
+                                                     "aop",
+                                                     "bluetooth",
+                                                     "boot",
+                                                     "cmnlib",
+                                                     "cmnlib64",
+                                                     "devcfg",
+                                                     "dsp",
+                                                     "dtbo",
+                                                     "fw_4j1ed",
+                                                     "fw_4u1ea",
+                                                     "hyp",
+                                                     "keymaster",
+                                                     "modem",
+                                                     "oem_stanvbk",
+                                                     "qupfw",
+                                                     "storsec",
+                                                     "system",
+                                                     "tz",
+                                                     "vbmeta",
+                                                     "vendor",
+                                                     "xbl",
+                                                     "xbl_config"
+                                                 ],
+                                  "files":  {
+                                                "system/build.prop":  {
+                                                                          "sha256":  "1a459f4a7a46fd86ac53efaa0a88251141ee7ae23b8b3f4ee1f70857a411137d",
+                                                                          "size":  10409
+                                                                      },
+                                                "vendor/build.prop":  {
+                                                                          "sha256":  "416a0126c082ed5122c669e19afc452fcc812d089f0456461a8b085621a0b909",
+                                                                          "size":  3104
+                                                                      },
+                                                "vendor/etc/fstab.qcom":  {
+                                                                              "sha256":  "c83cd8810af88306e41abf851dd0c6d0ae5499e0f7d9ec02c3cd3e20203dd988",
+                                                                              "size":  3081
+                                                                          },
+                                                "vendor/etc/vintf/manifest.xml":  {
+                                                                                      "sha256":  "756a661ac3362e95f8b75775eaec6ff0beb6ccb6a556aa793ba9e3ea6226e2aa",
+                                                                                      "size":  24530
+                                                                                  },
+                                                "vendor/bin/hw/android.hardware.keymaster@3.0-service-qti":  {
+                                                                                                                 "sha256":  "560aced2c8d1d735b071cfb2fb043df69cf72cc4f56e2c102d4c601c88dbebc3",
+                                                                                                                 "size":  11024
+                                                                                                             },
+                                                "vendor/lib64/hw/android.hardware.keymaster@3.0-impl-qti.so":  {
+                                                                                                                   "sha256":  "caebc3667d09fa3de19d4b4d1824c7a48eedc6fdc3c8d59f2b053c009467de79",
+                                                                                                                   "size":  81264
+                                                                                                               },
+                                                "vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti":  {
+                                                                                                                  "sha256":  "882162e73e23a71959dce21e50a855cef0123bade9b2dc1a6d5bf8604a6d5139",
+                                                                                                                  "size":  11024
+                                                                                                              },
+                                                "vendor/lib64/hw/android.hardware.gatekeeper@1.0-impl-qti.so":  {
+                                                                                                                    "sha256":  "b6643f5caf7856a98616bedc4522cd7540ffd3d73cb6758f2b5ff2388b1b8489",
+                                                                                                                    "size":  23448
+                                                                                                                },
+                                                "vendor/bin/qseecomd":  {
+                                                                            "sha256":  "30895f297800171588bf2f3cbf3b0be1dbe54eb9578ff4a138e1a526b1297ca9",
+                                                                            "size":  11560
+                                                                        }
+                                            }
+                              },
+                     "oos9":  {
+                                  "url":  "https://otafsg1.h2os.com/patch/amazone2/GLO/OnePlus6Oxygen/OnePlus6Oxygen_22.O.34_GLO_034_1909112343/OnePlus6Oxygen_22_OTA_034_all_1909112343_dd26.zip",
+                                  "zip_size":  1681259811,
+                                  "manifest_sha256":  "c9ef89f58cffa9454a206847f6764895217a5f0e43bc30c72bb6576e777413f6",
+                                  "partitions":  [
+                                                     "LOGO",
+                                                     "abl",
+                                                     "aop",
+                                                     "bluetooth",
+                                                     "boot",
+                                                     "cmnlib",
+                                                     "cmnlib64",
+                                                     "devcfg",
+                                                     "dsp",
+                                                     "dtbo",
+                                                     "fw_4j1ed",
+                                                     "fw_4u1ea",
+                                                     "hyp",
+                                                     "keymaster",
+                                                     "modem",
+                                                     "oem_stanvbk",
+                                                     "qupfw",
+                                                     "storsec",
+                                                     "system",
+                                                     "tz",
+                                                     "vbmeta",
+                                                     "vendor",
+                                                     "xbl",
+                                                     "xbl_config"
+                                                 ],
+                                  "files":  {
+                                                "system/build.prop":  {
+                                                                          "sha256":  "9968163ab64bbf1492f99ae402e7b709370cf972415db44dc8d71b03f4f9d990",
+                                                                          "size":  10991
+                                                                      },
+                                                "vendor/build.prop":  {
+                                                                          "sha256":  "c9933caa7b76a3ad1bcc89e756647752f07ee570452debc13359eea8ff5c434b",
+                                                                          "size":  3568
+                                                                      },
+                                                "vendor/etc/fstab.qcom":  {
+                                                                              "sha256":  "60ac8ee716e36956c67f4249dfca1c753707001a40036ff6a36117d7db8efb65",
+                                                                              "size":  4332
+                                                                          },
+                                                "vendor/etc/vintf/manifest.xml":  {
+                                                                                      "sha256":  "f9afde0b9f68d6a49205356d2bbda243a7c7d1fafe9afac12ceb8e5bc46dbba4",
+                                                                                      "size":  31179
+                                                                                  },
+                                                "vendor/bin/hw/android.hardware.keymaster@3.0-service-qti":  {
+                                                                                                                 "sha256":  "951e9d88d67b22b75f6e15da541000479eef74cbd24f1d927549a508e71b81bf",
+                                                                                                                 "size":  68336
+                                                                                                             },
+                                                "vendor/bin/hw/android.hardware.keymaster@4.0-service-qti":  {
+                                                                                                                 "sha256":  "cac60cc5033cf159dbf56006ee55294532c3f916578e4252c4c78b7ae6d6d5c4",
+                                                                                                                 "size":  68448
+                                                                                                             },
+                                                "vendor/lib64/hw/android.hardware.keymaster@3.0-impl-qti.so":  {
+                                                                                                                   "sha256":  "2ec8ae404becc9305f8163a08708db20fe7b218711f9f5fb26fea1fcd018a64e",
+                                                                                                                   "size":  138656
+                                                                                                               },
+                                                "vendor/lib64/libqtikeymaster4.so":  {
+                                                                                         "sha256":  "6462b42925d934ce614bbcd021e01a4a44dcd9095fd935fe76e69a97a1bb7ac8",
+                                                                                         "size":  138736
+                                                                                     },
+                                                "vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti":  {
+                                                                                                                  "sha256":  "4e0eaa18483dc19d965aa526c01a25a69afdb239a31b73387bbf3f0ed67f3aab",
+                                                                                                                  "size":  68344
+                                                                                                              },
+                                                "vendor/lib64/hw/android.hardware.gatekeeper@1.0-impl-qti.so":  {
+                                                                                                                    "sha256":  "ebdfe5e7ecdab8d52619f29716d0c601fdbdaaad5d4d6c0dbb60337c1e54f31b",
+                                                                                                                    "size":  68488
+                                                                                                                },
+                                                "vendor/bin/qseecomd":  {
+                                                                            "sha256":  "74dd266a731dc9e42e23dac7567fbe243ad03a9137a945706fc13e2748456207",
+                                                                            "size":  68976
+                                                                        }
+                                            }
+                              },
+                     "oos10":  {
+                                   "url":  "https://otafsg1.h2os.com/patch/amazone2/GLO/OnePlus6Oxygen/OnePlus6Oxygen_22.J.55_GLO_055_2107132218/OnePlus6Oxygen_22.J.55_OTA_055_all_2107132218_71d1c06b31fc.zip",
+                                   "zip_size":  1957573485,
+                                   "manifest_sha256":  "054539f071a8dbdd79e5a1703801254ca811272626aabcc1106be5a82c38dfb0",
+                                   "partitions":  [
+                                                      "LOGO",
+                                                      "abl",
+                                                      "aop",
+                                                      "bluetooth",
+                                                      "boot",
+                                                      "cmnlib",
+                                                      "cmnlib64",
+                                                      "devcfg",
+                                                      "dsp",
+                                                      "dtbo",
+                                                      "fw_4j1ed",
+                                                      "fw_4u1ea",
+                                                      "hyp",
+                                                      "india",
+                                                      "keymaster",
+                                                      "modem",
+                                                      "oem_stanvbk",
+                                                      "qupfw",
+                                                      "reserve",
+                                                      "storsec",
+                                                      "system",
+                                                      "tz",
+                                                      "vbmeta",
+                                                      "vendor",
+                                                      "xbl",
+                                                      "xbl_config"
+                                                  ],
+                                   "files":  {
+                                                 "system/build.prop":  {
+                                                                           "sha256":  "ea25d46e9baa3a496cf6baeb621abafbcd4ed95092935d79733271a701e823ec",
+                                                                           "size":  12122
+                                                                       },
+                                                 "vendor/build.prop":  {
+                                                                           "sha256":  "6731cf7c998ac912f9d9f92d9d1d70788e6fe8e104b42b5265e2c3d94739993b",
+                                                                           "size":  7255
+                                                                       },
+                                                 "vendor/etc/fstab.qcom":  {
+                                                                               "sha256":  "6284dabf33021b0cc1febd3883e15a7a5c16f43a2629f86cafac47d1461f2a52",
+                                                                               "size":  4162
+                                                                           },
+                                                 "vendor/etc/vintf/manifest.xml":  {
+                                                                                       "sha256":  "02286c3949289fe740a95800058269c729dde7599313889c087b502c9c703a05",
+                                                                                       "size":  33406
+                                                                                   },
+                                                 "vendor/bin/hw/android.hardware.keymaster@3.0-service-qti":  {
+                                                                                                                  "sha256":  "2994f6bf9df12258a4ec23b30d3edac13ea2711463f71751ece2f4812df3bf21",
+                                                                                                                  "size":  11560
+                                                                                                              },
+                                                 "vendor/bin/hw/android.hardware.keymaster@4.0-service-qti":  {
+                                                                                                                  "sha256":  "614c0172edaa80c43150e1c9f42c28a7d5d1cdee1fe277e47242789e8361a851",
+                                                                                                                  "size":  11784
+                                                                                                              },
+                                                 "vendor/lib64/hw/android.hardware.keymaster@3.0-impl-qti.so":  {
+                                                                                                                    "sha256":  "0a59e2545508e5f8dcafdd1e5f22444a3f113bec21db9338e7187f58a10299ce",
+                                                                                                                    "size":  83448
+                                                                                                                },
+                                                 "vendor/lib64/libqtikeymaster4.so":  {
+                                                                                          "sha256":  "680aedd0ceff5e63df779480c06bed016524a7bc5cedc4b502284953be639d70",
+                                                                                          "size":  95960
+                                                                                      },
+                                                 "vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti":  {
+                                                                                                                   "sha256":  "2d787dc673ce37060ccd7b0f04225b828985c669a31cc2b1ecf5fcb8c64eef82",
+                                                                                                                   "size":  11520
+                                                                                                               },
+                                                 "vendor/lib64/hw/android.hardware.gatekeeper@1.0-impl-qti.so":  {
+                                                                                                                     "sha256":  "17b36f994d7bb668f4d50e144442e7e4d91498689b0dbc2722490715eb72f210",
+                                                                                                                     "size":  29024
+                                                                                                                 },
+                                                 "vendor/bin/qseecomd":  {
+                                                                             "sha256":  "ef273b9835e645c50842b25a7db5ec8e218f6f7c235ff2be651199a85a62ecc4",
+                                                                             "size":  19824
+                                                                         }
+                                             }
+                               },
+                     "oos11":  {
+                                   "url":  "https://otafsg1.h2os.com/patch/amazone2/GLO/OnePlus6Oxygen/OnePlus6Oxygen_22.J.62_GLO_0620_2111252336/OnePlus6Oxygen_22.J.62_OTA_0620_all_2111252336_14afec75dd6fa.zip",
+                                   "zip_size":  2107631950,
+                                   "manifest_sha256":  "9fd9466803f8c87029b48609b7ace41f6176925b297e7a7340b571d1177882dd",
+                                   "partitions":  [
+                                                      "LOGO",
+                                                      "abl",
+                                                      "aop",
+                                                      "bluetooth",
+                                                      "boot",
+                                                      "cmnlib",
+                                                      "cmnlib64",
+                                                      "devcfg",
+                                                      "dsp",
+                                                      "dtbo",
+                                                      "fw_4j1ed",
+                                                      "fw_4u1ea",
+                                                      "hyp",
+                                                      "india",
+                                                      "keymaster",
+                                                      "modem",
+                                                      "oem_stanvbk",
+                                                      "qupfw",
+                                                      "reserve",
+                                                      "storsec",
+                                                      "system",
+                                                      "tz",
+                                                      "vbmeta",
+                                                      "vendor",
+                                                      "xbl",
+                                                      "xbl_config"
+                                                  ],
+                                   "files":  {
+                                                 "system/build.prop":  {
+                                                                           "sha256":  "d4cc11ad9a3eb9f785faa13b65b54b8f93851a7012a2b0143eae598e13b139c4",
+                                                                           "size":  7788
+                                                                       },
+                                                 "vendor/build.prop":  {
+                                                                           "sha256":  "82560c5340d98587a1ace1412aeb2a2df92f6b1cf8fef402f302d9a0e5f754fa",
+                                                                           "size":  7470
+                                                                       },
+                                                 "vendor/etc/fstab.qcom":  {
+                                                                               "sha256":  "b9c27c4bbb8091d07515f6f7aff048d62d809b45d94df78f9462952b76516cde",
+                                                                               "size":  3911
+                                                                           },
+                                                 "vendor/etc/vintf/manifest.xml":  {
+                                                                                       "sha256":  "30bfeb372e005db65b93234bd12905b701576f8338c164501adc62e5650af4fe",
+                                                                                       "size":  31811
+                                                                                   },
+                                                 "vendor/bin/hw/android.hardware.keymaster@3.0-service-qti":  {
+                                                                                                                  "sha256":  "abff9bbe80a19b63d1f268abe1e03442ed839b3d4648de9208764c7fc2db04a0",
+                                                                                                                  "size":  11528
+                                                                                                              },
+                                                 "vendor/bin/hw/android.hardware.keymaster@4.0-service-qti":  {
+                                                                                                                  "sha256":  "f65768c35834fbceed3c2943a388bccaa87c0d26f2fd3935a419ac8b6c13ed51",
+                                                                                                                  "size":  11832
+                                                                                                              },
+                                                 "vendor/lib64/hw/android.hardware.keymaster@3.0-impl-qti.so":  {
+                                                                                                                    "sha256":  "16ee6adb05c0d5753fa6add9ec2330a341cc3949561cc4050b22ab92e801958a",
+                                                                                                                    "size":  122080
+                                                                                                                },
+                                                 "vendor/lib64/libqtikeymaster4.so":  {
+                                                                                          "sha256":  "7f1de6b95955bb3f4c4c215030aa1195ea21ec62bfcc9032fc9ae3351fcfbd4a",
+                                                                                          "size":  151072
+                                                                                      },
+                                                 "vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti":  {
+                                                                                                                   "sha256":  "2f819a9dfeb42dde1e4dfabfbed149c9e4372490c038491fc4487f993d8d8f3f",
+                                                                                                                   "size":  11496
+                                                                                                               },
+                                                 "vendor/lib64/hw/android.hardware.gatekeeper@1.0-impl-qti.so":  {
+                                                                                                                     "sha256":  "71c60c1452acf11db7e2a92a337e0b474acce4fdda95ed33999bfd218dc593f7",
+                                                                                                                     "size":  37848
+                                                                                                                 },
+                                                 "vendor/bin/qseecomd":  {
+                                                                             "sha256":  "d52f98ed8c51f83fcf7c2b09d0ef2332425ba9d499de40929b424c3d9e8c0d9e",
+                                                                             "size":  16504
+                                                                         }
+                                             }
+                               },
+                     "los16":  {
+                                   "url":  "https://b4.timschumi.net/lineage-archive/lineage-16.0-20200325-nightly-enchilada-signed.zip",
+                                   "zip_size":  508871933,
+                                   "manifest_sha256":  "85ac7f78fe83761f660f7e32a32528e68532099c70885ef61299c0a9c898447c",
+                                   "partitions":  [
+                                                      "boot",
+                                                      "dtbo",
+                                                      "system",
+                                                      "vbmeta"
+                                                  ],
+                                   "files":  {
+                                                 "system/build.prop":  {
+                                                                           "sha256":  "af51498f5e3fcf965a08fad395a8fba7772f8523dfc5e66830c684be553a90aa",
+                                                                           "size":  3426
+                                                                       }
+                                             }
+                               },
+                     "los17":  {
+                                   "url":  "https://b4.timschumi.net/lineage-archive/lineage-17.1-20210420-nightly-enchilada-signed.zip",
+                                   "zip_size":  530383564,
+                                   "manifest_sha256":  "f777b9a30b1ac42ea7d19132a8bb98176c459617b1bba4300df41dbd10d73992",
+                                   "partitions":  [
+                                                      "boot",
+                                                      "dtbo",
+                                                      "system",
+                                                      "vbmeta"
+                                                  ],
+                                   "files":  {
+                                                 "system/build.prop":  {
+                                                                           "sha256":  "4b2f36366822fd1fb1e702210c5c2a9cd95e5518ec3c7a1234eb4a39b557750a",
+                                                                           "size":  4059
+                                                                       }
+                                             }
+                               },
+                     "los18":  {
+                                   "url":  "https://b4.timschumi.net/lineage-archive/lineage-18.1-20220421-nightly-enchilada-signed.zip",
+                                   "zip_size":  585077894,
+                                   "manifest_sha256":  "6c0827538e6abb17102585098201715cca8e96d12820ef4d1ff1cdade0764c80",
+                                   "partitions":  [
+                                                      "boot",
+                                                      "dtbo",
+                                                      "system",
+                                                      "vbmeta"
+                                                  ],
+                                   "files":  {
+                                                 "system/build.prop":  {
+                                                                           "sha256":  "2a341f67bf3d1c07bb482c01ba6fa54fec2279440d7f4ee01f5945d97614c3e8",
+                                                                           "size":  4366
+                                                                       }
+                                             }
+                               }
+                 },
+    "stock_identity_hashes":  [
+                                  [
+                                      "1a459f4a7a46fd86ac53efaa0a88251141ee7ae23b8b3f4ee1f70857a411137d",
+                                      "416a0126c082ed5122c669e19afc452fcc812d089f0456461a8b085621a0b909",
+                                      "756a661ac3362e95f8b75775eaec6ff0beb6ccb6a556aa793ba9e3ea6226e2aa",
+                                      "enchilada-oos8"
+                                  ],
+                                  [
+                                      "9968163ab64bbf1492f99ae402e7b709370cf972415db44dc8d71b03f4f9d990",
+                                      "c9933caa7b76a3ad1bcc89e756647752f07ee570452debc13359eea8ff5c434b",
+                                      "f9afde0b9f68d6a49205356d2bbda243a7c7d1fafe9afac12ceb8e5bc46dbba4",
+                                      "enchilada-oos9"
+                                  ],
+                                  [
+                                      "ea25d46e9baa3a496cf6baeb621abafbcd4ed95092935d79733271a701e823ec",
+                                      "6731cf7c998ac912f9d9f92d9d1d70788e6fe8e104b42b5265e2c3d94739993b",
+                                      "02286c3949289fe740a95800058269c729dde7599313889c087b502c9c703a05",
+                                      "enchilada-oos10"
+                                  ],
+                                  [
+                                      "d4cc11ad9a3eb9f785faa13b65b54b8f93851a7012a2b0143eae598e13b139c4",
+                                      "82560c5340d98587a1ace1412aeb2a2df92f6b1cf8fef402f302d9a0e5f754fa",
+                                      "30bfeb372e005db65b93234bd12905b701576f8338c164501adc62e5650af4fe",
+                                      "enchilada-oos11"
+                                  ]
+                              ],
+    "custom_identity_hashes":  [
+                                   [
+                                       "af51498f5e3fcf965a08fad395a8fba7772f8523dfc5e66830c684be553a90aa",
+                                       "c9933caa7b76a3ad1bcc89e756647752f07ee570452debc13359eea8ff5c434b",
+                                       "f9afde0b9f68d6a49205356d2bbda243a7c7d1fafe9afac12ceb8e5bc46dbba4",
+                                       "enchilada-los16"
+                                   ],
+                                   [
+                                       "4b2f36366822fd1fb1e702210c5c2a9cd95e5518ec3c7a1234eb4a39b557750a",
+                                       "6731cf7c998ac912f9d9f92d9d1d70788e6fe8e104b42b5265e2c3d94739993b",
+                                       "02286c3949289fe740a95800058269c729dde7599313889c087b502c9c703a05",
+                                       "enchilada-los17"
+                                   ],
+                                   [
+                                       "2a341f67bf3d1c07bb482c01ba6fa54fec2279440d7f4ee01f5945d97614c3e8",
+                                       "82560c5340d98587a1ace1412aeb2a2df92f6b1cf8fef402f302d9a0e5f754fa",
+                                       "30bfeb372e005db65b93234bd12905b701576f8338c164501adc62e5650af4fe",
+                                       "enchilada-los18"
+                                   ]
+                               ],
+    "los15_source":  {
+                         "status":  "source-only; ROM identity and runtime unverified",
+                         "android":  "8.1",
+                         "device_commit":  "d3c2f82d1280327cdd4a2ded3019910a912e6fca",
+                         "common_commit":  "3f1b8156d3bb3012f7cffcc2260eb2ca589afca9",
+                         "archive_page":  "https://androidfilehost.com/?fid=3700668719832238913",
+                         "files":  {
+                                       "BoardConfigCommon.mk":  {
+                                                                    "sha256":  "59972b5b43a20f99bd1a65b63556a30b40f99cfd95a13125db2f3e2598f91a38",
+                                                                    "size":  3532
+                                                                },
+                                       "fstab.qcom":  {
+                                                          "sha256":  "c83cd8810af88306e41abf851dd0c6d0ae5499e0f7d9ec02c3cd3e20203dd988",
+                                                          "size":  3081
+                                                      },
+                                       "common.mk":  {
+                                                         "sha256":  "edc133b8be094728c12c06785f0d3c0de1d677e586dea4890ddaa4d61e976294",
+                                                         "size":  3191
+                                                     },
+                                       "proprietary-files.txt":  {
+                                                                     "sha256":  "a2cd5831c4ab87fadbe702ebe97891b5cd997044952cdedc2a8c4da2c21c16fb",
+                                                                     "size":  1012
+                                                                 }
+                                   },
+                         "fstab_matches_oos8":  true
+                     }
+}

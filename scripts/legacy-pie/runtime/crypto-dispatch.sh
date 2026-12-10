@@ -4,12 +4,18 @@ role=${1:-}
 case "$role" in
  qseecomd) modern=/system/bin/qseecomd; pie=bin/qseecomd;;
  gatekeeper) modern=/system/bin/android.hardware.gatekeeper@1.0-service-qti; pie=bin/hw/android.hardware.gatekeeper@1.0-service-qti;;
+ keymaster3) [ "$(getprop orangefox.op6xt.device)" = enchilada ] && [ "$(getprop keymaster_ver)" = 3.0 ] || exit 2; modern=/system/bin/android.hardware.keymaster@3.0-service-qti; pie=unused;;
  keymaster4) modern=/system/bin/android.hardware.keymaster@4.0-service-qti; pie=bin/hw/android.hardware.keymaster@4.0-service-qti;;
  *) exit 2;;
 esac
 [ "$(getprop crypto.ready)" = 1 ] || exit 2
 backend=$(getprop orangefox.op6xt.crypto_backend)
 profile=$(getprop orangefox.op6xt.crypto_profile)
+if [ "$backend" = km3-vendor ]; then
+ [ "$(getprop orangefox.op6xt.device)" = enchilada ] && [ "$(getprop ro.boot.project_name)" = 17819 ] || exit 2
+ case "$role" in keymaster3) target=bin/hw/android.hardware.keymaster@3.0-service-qti;; qseecomd|gatekeeper) target=$pie;; *) exit 2;; esac
+ exec unshare -m /system/bin/op6xt-km3-inner.sh "$(getprop orangefox.op6xt.km3_generation)" "$target"
+fi
 case "$backend:$profile" in
  packaged:modern) exec "$modern";;
  packaged:pie|pie-vendor:pie) ;;

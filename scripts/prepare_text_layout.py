@@ -59,5 +59,19 @@ for name in ("screen_bright_slider","settings_screen_timeout_cptn","settings_scr
  s,n=re.subn(pattern,r'\1%gl_text_x%\2',s)
  if n==0 and not re.search(pattern.replace("%col1_x_caption%","%gl_text_x%"),s):raise SystemExit("Missing label "+name)
 changes[p]=s
-for p,s in changes.items():p.write_text(s)
+# This late layout stage touches files covered by the legacy integrity ledger.
+# Publish their new hashes only after validating their previous recorded state.
+import json,hashlib
+marker=root/".op6xt-legacy-pie-stage.json"
+state=json.loads(marker.read_text()) if marker.exists() else None
+for p,s in changes.items():
+ rel="bootable/recovery/"+p.relative_to(root).as_posix()
+ if state is not None and rel in state:
+  assert hashlib.sha256(p.read_text().encode()).hexdigest()==state[rel],rel
+for p,s in changes.items():
+ p.write_text(s)
+ rel="bootable/recovery/"+p.relative_to(root).as_posix()
+ if state is not None and rel in state:
+  state[rel]=hashlib.sha256(s.encode()).hexdigest()
+if state is not None:marker.write_text(json.dumps(state,indent=2)+"\n")
 print("V128_LAYOUT_STAGE_PASS",len(changes))

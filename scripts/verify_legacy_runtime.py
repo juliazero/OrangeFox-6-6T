@@ -16,8 +16,30 @@ def entries(raw):
         result[name]=(f[1],raw[at:at+f[6]])
     raise ValueError('Missing CPIO trailer')
 
+def verify_inventory(d):
+    """Check the final packed ramdisk, not intermediate build outputs."""
+    import hashlib,re
+    names=d['ramdisk-files.txt'][1].decode().splitlines()
+    if len(names)!=len(set(names)) or set(names)-{'.'}!=set(d):
+        raise ValueError('Ramdisk capture file inventory mismatch')
+    checks={}
+    for line in d['ramdisk-files.sha256sum'][1].decode().splitlines():
+        m=re.fullmatch(r'([0-9a-f]{64})  \./(.+)',line)
+        if not m or m[2] in checks:
+            raise ValueError('Malformed or duplicate ramdisk checksum entry')
+        checks[m[2]]=m[1]
+    expected={n for n,(mode,_) in d.items() if stat.S_ISREG(mode)}
+    expected-={'ramdisk-files.sha256sum','prop.default'}
+    if set(checks)!=expected:
+        raise ValueError('Ramdisk checksum inventory mismatch')
+    bad=[n for n,h in checks.items() if hashlib.sha256(d[n][1]).hexdigest()!=h]
+    if bad:
+        raise ValueError('Stale ramdisk checksums: '+', '.join(bad))
+    print(f'Final ramdisk checksum verification PASS ({len(checks)} files)')
+
 def verify(image):
     _,_,r=split_image(image);d=entries(lzma.decompress(r,format=lzma.FORMAT_ALONE))
+    verify_inventory(d)
     rt=Path(__file__).parent/'legacy-pie/runtime'
     def file(name,executable=False):
         mode,data=d[name]
@@ -25,6 +47,11 @@ def verify(image):
         return data
     for source,target in [('rom-profile.sh','op6xt-rom-profile.sh'),('crypto-dispatch.sh','op6xt-pie-dispatch.sh'),('pie-inner.sh','op6xt-pie-inner.sh'),('stage-pie.sh','op6xt-stage-pie.sh'),('ota-fakepartitions.sh','op6xt-ota-fakepartitions.sh'),('prepdecrypt.sh','prepdecrypt.sh')]:
         assert file('system/bin/'+target,True)==(rt/source).read_bytes(),f'Stale {target}'
+    for source,target in [('stage-km3.sh','op6xt-stage-km3.sh'),('km3-inner.sh','op6xt-km3-inner.sh')]:
+        assert file('system/bin/'+target,True)==(rt/source).read_bytes(),f'Stale {target}'
+    for generation in ('oos8','oos9','oos10','oos11'):
+        name='km3-'+generation+'.sha256'
+        assert file('system/etc/op6xt-'+name)==(rt/name).read_bytes()
     # Verify both shared installers and runtime helpers were actually copied.
     for source,target in [('unified-fstab.sh','op6xt-fstab.sh'),('unified-repack.sh','op6xt-repack.sh'),
                           ('unified-ota-fbe-check.sh','op6xt-ota-fbe-check.sh'),('unified-fbe-common.sh','op6xt-fbe-common.sh')]:
@@ -36,11 +63,20 @@ def verify(image):
         assert line in content.splitlines(),f'Missing HAL service/trigger: {line}'
     for n in ('qseecomd','android.hardware.keymaster@4.0-service-qti','android.hardware.gatekeeper@1.0-service-qti'):
         file('system/bin/'+n,True)
+    import hashlib
+    assert hashlib.sha256(file('system/bin/android.hardware.keymaster@3.0-service-qti',True)).hexdigest()=='abff9bbe80a19b63d1f268abe1e03442ed839b3d4648de9208764c7fc2db04a0'
+    assert 'service keymaster-3-0-qti /system/bin/op6xt-pie-dispatch.sh keymaster3' in q.splitlines()
+    assert '    start keymaster-3-0-qti' in q.splitlines()
+    assert '    stop keymaster-3-0-qti' in f.splitlines()
+    assert file('vendor/etc/vintf/manifest.xml')==file('vendor/etc/op6xt-manifest-km4.xml')
+    assert b'@3.0::IKeymasterDevice/default' in file('vendor/etc/op6xt-manifest-km3.xml')
+    assert b'@4.0::IKeymasterDevice/default' not in file('vendor/etc/op6xt-manifest-km3.xml')
+    assert b'on early-init && property:ro.boot.project_name=17819' in file('init.recovery.qcom.rc')
     minui=file('system/lib64/libminuitwrp.so')
     assert b'op6xt_gpu_' not in minui
     assert not any('op6xt-gpu-' in name or 'op6xt-load-stock-gpu' in name or 'op6xt-load-modern-gpu' in name for name in d)
     rec=file('system/bin/recovery',True)
-    for needle in (b'OP6xT R: staged legacy LockSettings entry in RAM',b'juliazero'):
+    for needle in (b'OP6xT R: staged legacy LockSettings entry in RAM',b'juliazero',b'OP6xT legacy: KM3 retrieval succeeded'):
         assert needle in rec,needle
     assert b'orangefox.op6xt.pie_rw_test' not in rec
     assert b'restore <backupname-or-path>' in file('system/bin/twrp',True)
@@ -48,7 +84,8 @@ def verify(image):
     ue=file('system/bin/update_engine_sideload',True)
     for needle in (b'/system/bin/op6xt-ota-fakepartitions.sh prepare ',b'/system/bin/op6xt-ota-fakepartitions.sh finish '):
         assert needle in ue,f'Missing OTA lifecycle hook: {needle!r}'
-    assert b'[ "$(getprop ro.boot.project_name)" != 18801 ] || exit 0' in file('system/bin/patchfakepartitions-service.sh',True)
+    assert file('system/bin/patchfakepartitions-service.sh',True) == b'#!/system/bin/sh\n# Legacy boot-time fake partitions disabled.\nexit 0\n'
+    assert not any(line.strip() == b'start patchfakepartitions-service' for line in file('init.recovery.qcom.rc').splitlines())
     print('Legacy runtime ramdisk verification PASS')
     return r
 if __name__=='__main__':

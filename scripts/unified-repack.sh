@@ -38,8 +38,19 @@ capture_current() (
     expected=$(awk '$2=="./system/etc/twrp.flags" {print $1}' /ramdisk-files.sha256sum)
     [ -n "$expected" ] && [ "$(op6xt_sha256 "$base/static.flags")" = "$expected" ] ||
         fail "pristine flags do not match build"
-    awk '$2!="./system/etc/twrp.flags"' /ramdisk-files.sha256sum > "$work/checksums" ||
-        fail "cannot read recovery checksums"
+    manifest=/vendor/etc/vintf/manifest.xml
+    pristine=/vendor/etc/op6xt-manifest-km4.xml
+    if [ "$(getprop orangefox.op6xt.device)" = enchilada ]; then
+        expected=$(awk '$2=="./vendor/etc/vintf/manifest.xml" {print $1}' /ramdisk-files.sha256sum)
+        [ -n "$expected" ] && [ "$(op6xt_sha256 "$pristine")" = "$expected" ] &&
+            cmp -s "$manifest" /vendor/etc/op6xt-manifest-km3.xml ||
+            fail "runtime manifest is not the verified KM3 variant"
+        awk '$2!="./system/etc/twrp.flags" && $2!="./vendor/etc/vintf/manifest.xml"' /ramdisk-files.sha256sum > "$work/checksums" ||
+            fail "cannot read recovery checksums"
+    else
+        awk '$2!="./system/etc/twrp.flags"' /ramdisk-files.sha256sum > "$work/checksums" ||
+            fail "cannot read recovery checksums"
+    fi
     sha256sum --status -c "$work/checksums" ||
         fail "running recovery files modified; boot a clean IMG first"
     /system/bin/cpio -H newc -o < /ramdisk-files.txt > "$work/current.cpio" ||
@@ -48,6 +59,10 @@ capture_current() (
         "add 644 system/etc/twrp.flags $base/static.flags" \
         "add 644 prop.default $base/static.prop.default" ||
         fail "cannot restore pristine recovery configuration"
+    if [ "$(getprop orangefox.op6xt.device)" = enchilada ]; then
+        "$tool" cpio "$work/current.cpio" "add 644 vendor/etc/vintf/manifest.xml $pristine" ||
+            fail "cannot restore pristine VINTF manifest"
+    fi
     "$tool" compress=gzip "$work/current.cpio" "$work/current.cpio.gz" ||
         fail "cannot compress captured recovery"
 )

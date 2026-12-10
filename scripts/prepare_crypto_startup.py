@@ -12,6 +12,9 @@ def replace(rel,old,new):
     rel='bootable/recovery/'+rel
     text=updates.get(rel,(root/rel).read_text())
     if new in text:return
+    if rel == 'bootable/recovery/partition.cpp' and old.startswith('\tint retry_count = 3;') and '// OP6xT: do not enter a blocking Keymaster lookup when preparation failed.' in text:
+        # The later KM3 stage inserts a registration guard before the retry loop.
+        return
     assert text.count(old)==1,(rel,old[:100])
     updates[rel]=text.replace(old,new,1)
 replace('partition.cpp', '''\tint retry_count = 3;

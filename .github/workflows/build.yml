@@ -104,6 +104,7 @@ jobs:
           set -o pipefail
           bash build-local.sh "$HOME/fox_12.1" fajita 4.9 2>&1 | tee build-OP6xT.log
           python3 scripts/verify_source_replay.py "$HOME/fox_12.1"
+          bash scripts/test_enchilada_profiles.sh --routing-only
           python3 scripts/test_theme_color_order.py "$HOME/fox_12.1"
           python3 scripts/test_glyph_clipping.py "$HOME/fox_12.1"
           python3 scripts/test_text_layout.py "$HOME/fox_12.1"

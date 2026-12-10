@@ -14,6 +14,11 @@ def replace(rel,old,new):
     rel='bootable/recovery/'+rel
     s=updates.get(rel,(root/rel).read_text())
     if new in s:return
+    if rel == 'bootable/recovery/twrp.cpp' and 'const bool op6xt_identity_ready' in s:
+        # The later KM readiness stage extends this exact aliases predicate.
+        normalized = s.replace('const bool op6xt_aliases_ready = op6xt_identity_ready &&\n        TWFunc::Fox_Property_Get("orangefox.op6xt.block_aliases_ready") == "1";',
+                               'const bool op6xt_aliases_ready = TWFunc::Fox_Property_Get("orangefox.op6xt.block_aliases_ready") == "1";', 1)
+        if new in normalized:return
     # The later fastbootd stage extends the diagnostic-mode decision.
     if rel == 'bootable/recovery/twrp.cpp' and 'Prepare_Fastbootd_Devices()' in s:
         handoff = """    if (!op6xt_limited && startup.Get_Fastboot_Mode() && op6xt_dynamic &&
