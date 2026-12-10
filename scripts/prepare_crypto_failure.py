@@ -8,9 +8,24 @@ sha=lambda s:hashlib.sha256(s.encode()).hexdigest()
 for rel,h in state.items():
     assert sha((root/rel).read_text())==h,rel
 updates={}
-# Exact completed files can be replayed without reapplying overlapping transformations.
-completed_v93={'system/vold/Decrypt.cpp': '3bff3d02fb32817374c5fa115490502073b76adee47c01c860c45073b32e9608', 'system/security/keystore2/src/legacy_migrator.rs': '258d79f284499bdd733f479b1c0330296baa7d4f051f65eae9f4f4ed5018f1ee'}
-completed_v93={rel for rel,digest in completed_v93.items() if sha((root/rel).read_text())==digest}
+# Several replacements deliberately consume earlier replacement anchors. The
+# final full-file digest depends on the upstream revision; a fixed local digest
+# cannot establish idempotence in CI. Record the exact output of this stage,
+# validate it against the shared ledger, and fail closed on any mismatch.
+receipt=marker.with_name('.op6xt-crypto-failure-stage.json')
+overlapping=('system/vold/Decrypt.cpp','system/security/keystore2/src/legacy_migrator.rs')
+# Migrate the known pre-receipt local output, not arbitrary partially patched files.
+previous={'system/vold/Decrypt.cpp': '3bff3d02fb32817374c5fa115490502073b76adee47c01c860c45073b32e9608', 'system/security/keystore2/src/legacy_migrator.rs': '258d79f284499bdd733f479b1c0330296baa7d4f051f65eae9f4f4ed5018f1ee'}
+if receipt.exists():
+    recorded=json.loads(receipt.read_text())
+    if set(recorded)!=set(overlapping):
+        raise SystemExit('Invalid crypto failure stage receipt')
+    for rel in overlapping:
+        if recorded[rel]!=state.get(rel) or recorded[rel]!=sha((root/rel).read_text()):
+            raise SystemExit(f'Crypto failure stage output changed: {rel}')
+    completed_v93=set(overlapping)
+else:
+    completed_v93={rel for rel,digest in previous.items() if state.get(rel)==digest}
 def replace(rel,old,new):
     if rel in completed_v93:return
     s=updates.get(rel,(root/rel).read_text())
@@ -91,4 +106,9 @@ for rel,s in updates.items():
     (root/rel).write_text(s,encoding='utf-8',newline='\n')
     if rel in state:state[rel]=sha(s)
 marker.write_text(json.dumps(state,indent=2)+'\n')
+# Commit only after every replacement and ledger update succeeded. The receipt
+# is deterministic, so repeated source staging stays byte-identical.
+recorded={rel:sha((root/rel).read_text()) for rel in overlapping}
+assert all(state.get(rel)==digest for rel,digest in recorded.items())
+receipt.write_text(json.dumps(recorded,sort_keys=True,indent=2)+'\n')
 print('DE failure and legacy key protection staged',*updates,sep='\n')
