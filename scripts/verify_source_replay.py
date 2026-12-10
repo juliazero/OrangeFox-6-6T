@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
     for name in ('qseecomd','android.hardware.keymaster@4.0-service-qti','android.hardware.gatekeeper@1.0-service-qti'):
         shutil.copyfile(recipe.parent/'recovery/root/system/bin'/name,device/'recovery/root/system/bin'/name)
     def stage():
+        subprocess.run([sys.executable,str(recipe/"prepare_shared_gutters.py"),str(target),"--restore"],check=True)
         for name,args in (
             ('prepare_unified.py',[]),
             ('prepare_cpu_rendering.py',[]),
@@ -57,6 +58,8 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
             ('prepare_theme_color_order.py',[]),
             ('prepare_ui_layout.py',[]),
             ('prepare_glyph_clipping.py',[]),
+            ('prepare_text_layout.py',[]),
+            ('prepare_shared_gutters.py',[]),
         ):
             subprocess.run([sys.executable,str(recipe/name),str(target),*args],check=True)
     stage()
