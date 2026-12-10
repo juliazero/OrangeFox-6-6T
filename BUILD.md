@@ -1,6 +1,6 @@
 # Building unified OrangeFox OP6xT
 
-The project uses the OrangeFox Android 12.1 source tree and a single internal fajita build product. Packaging creates two kernel variants and a shared installer. The target device is determined at runtime.
+The shared OnePlus 6/6T tree is materialized into the Android product selected by the build script. Unified packaging currently uses fajita as the internal compilation target; enchilada is also supported by the device configuration generator. Packaging creates two kernel variants and a shared installer. The target device is determined at runtime.
 
 ## Linux build
 
@@ -20,7 +20,7 @@ python3 scripts/verify_images.py build-output/OP6xT 4.19 --only OrangeFox-R12.0-
 
 The unified build enables the legacy compatibility runtime by default. Keep the environment variable set for packaging, so the legacy runtime verifier also runs. Setting `ORANGEFOX_INCREMENTAL=1` reuses the device's intermediate output directory. Optional static analysis can be configured through the GitHub Actions workflow. Use a separate clean checkout for non-unified builds.
 
-The sync helper fetches the OrangeFox 12.1 branch. Source transformations validate their upstream anchors and stop on unexpected source changes. The replay verifier reconstructs original files from the local upstream Git commits, applies all production transforms twice, checks byte-for-byte idempotency, and compares them against the staged tree. This tests source reproducibility, not identical build timestamps or a full independent recompilation.
+The root configuration uses the neutral op6xt template. The generator produces the actual Android product and device paths without duplicating the tree. The sync helper fetches the OrangeFox 12.1 branch. Source transformations validate their upstream anchors and stop on unexpected source changes. The replay verifier reconstructs original files from the local upstream Git commits, applies all production transforms twice, checks byte-for-byte idempotency, and compares them against the staged tree. This tests source reproducibility, not identical build timestamps or a full independent recompilation.
 
 ## Source and packaging
 
@@ -42,7 +42,7 @@ The normal build does not automatically publish a release or flash a phone. Loca
 
 ## Validation scope
 
-See the [README](README.md#compatibility-and-validation). V64 passed a clean full local build in an independent source checkout. V65–V75 passed incremental compilation, both kernel image checks and unified ZIP verification. V75 source replay covers 71 upstream files, with byte-identical repeated staging. V69 diagnostic-mode lockscreen dismissal was physically verified on fajita. No physical enchilada test has been completed. V73 passed the OOS 9 to 11 migration on EXT4. V75 passed fastbootd writes and readback on eight logical, physical and critical partitions; see the README for scope.
+See [hardware validation](docs/VALIDATION.md). V64 passed a clean full local build in an independent source checkout. V65–V75 passed incremental compilation, both kernel image checks and unified ZIP verification. V75 source replay covers 71 upstream files, with byte-identical repeated staging. V69 diagnostic-mode lockscreen dismissal was physically verified on fajita. No physical enchilada test has been completed. V73 passed the OOS 9 to 11 migration on EXT4. V75 passed fastbootd writes and readback on eight logical, physical and critical partitions; see the validation document for scope.
 
 ## Release workflow
 

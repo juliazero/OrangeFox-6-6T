@@ -54,6 +54,9 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
             ('prepare_sideload_performance.py',[]),
             ('prepare_sideload_cleanup.py',[]),
             ('prepare_sideload_progress.py',[]),
+            ('prepare_theme_color_order.py',[]),
+            ('prepare_ui_layout.py',[]),
+            ('prepare_glyph_clipping.py',[]),
         ):
             subprocess.run([sys.executable,str(recipe/name),str(target),*args],check=True)
     stage()

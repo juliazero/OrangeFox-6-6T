@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-DEVICE_PATH := device/oneplus/fajita
+DEVICE_PATH := device/oneplus/op6xt
 
 # For building with minimal manifest
 ALLOW_MISSING_DEPENDENCIES := true

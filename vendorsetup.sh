@@ -4,7 +4,7 @@ export TARGET_ARCH="arm64-v8a"
 export OF_MAINTAINER=juliazero
 
 # Build environment stuffs
-export FOX_BUILD_DEVICE="fajita"
+export FOX_BUILD_DEVICE="op6xt"
 export ALLOW_MISSING_DEPENDENCIES=true
 export FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER=1
 export OF_DISABLE_MIUI_OTA_BY_DEFAULT=1

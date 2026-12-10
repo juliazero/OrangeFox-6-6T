@@ -4,7 +4,7 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/base.mk)
 # Enable updating of APEXes
 $(call inherit-product, $(SRC_TARGET_DIR)/product/updatable_apex.mk)
 
-LOCAL_PATH := device/oneplus/fajita
+LOCAL_PATH := device/oneplus/op6xt
 
 # define hardware platform
 PRODUCT_PLATFORM := sdm845

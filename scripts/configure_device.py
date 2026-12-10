@@ -29,6 +29,18 @@ for path in root.rglob("*"):
     if not path.is_file() or path.suffix not in (".mk", ".bp", ".sh", ".prop", ".rc"):
         continue
     text = path.read_text("utf8")
+    # Resolve the shared template to the original fajita baseline before
+    # applying the existing device-specific configuration below.
+    if path.name == "AndroidProducts.mk":
+        text = text.replace("ofox_op6xt.mk", "ofox_fajita.mk")
+    elif path.name == "Android.mk":
+        text = text.replace("ifeq ($(TARGET_DEVICE), op6xt)", "ifeq ($(TARGET_DEVICE), fajita)")
+    elif path.name in ("BoardConfig.mk", "device.mk"):
+        text = text.replace("device/oneplus/op6xt", "device/oneplus/fajita")
+    elif path.name == "ofox_op6xt.mk":
+        text = text.replace("op6xt", "fajita").replace("OnePlus OP6xT", "OnePlus A6013").replace("OP6xT", "OnePlus6T")
+    elif path.name == "vendorsetup.sh":
+        text = text.replace('FOX_BUILD_DEVICE="op6xt"', 'FOX_BUILD_DEVICE="fajita"')
     if device == "enchilada":
         text = text.replace("OnePlus6T", "OnePlus6").replace("OnePlus 6T", "OnePlus 6").replace("A6013", "A6003").replace("fajita", "enchilada")
         if path.name == "vendorsetup.sh":
@@ -48,8 +60,7 @@ for path in root.rglob("*"):
             text = text.replace("OF_PATCH_AVB20=1", "OF_PATCH_AVB20=0")
         text = "\n".join(f'export {line.split("=")[0].split()[-1]}="{aliases}"' if line.startswith(("export TARGET_DEVICE_ALT=", "export FOX_TARGET_DEVICES=")) else line for line in text.splitlines()) + "\n"
     path.write_text(text, "utf8", newline="\n")
-if device == "enchilada":
-    (root / "ofox_fajita.mk").rename(root / "ofox_enchilada.mk")
+(root / "ofox_op6xt.mk").rename(root / f"ofox_{device}.mk")
 
 if unified:
     scripts = pathlib.Path(__file__).parent

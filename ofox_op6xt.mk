@@ -17,8 +17,8 @@
 #
 
 # Release name
-PRODUCT_RELEASE_NAME := fajita
-DEVICE_PATH := device/oneplus/fajita
+PRODUCT_RELEASE_NAME := op6xt
+DEVICE_PATH := device/oneplus/op6xt
 
 # Inherit from those products. Most specific first.
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
@@ -27,17 +27,17 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
 $(call inherit-product, vendor/twrp/config/common.mk)
 
 # Inherit from hardware-specific part of the product configuration
-$(call inherit-product, device/oneplus/fajita/device.mk)
+$(call inherit-product, device/oneplus/op6xt/device.mk)
 
 ## Device identifier. This must come after all inclusions
-PRODUCT_DEVICE := fajita
-PRODUCT_NAME := ofox_fajita
+PRODUCT_DEVICE := op6xt
+PRODUCT_NAME := ofox_op6xt
 PRODUCT_BRAND := OnePlus
-PRODUCT_MODEL := OnePlus A6013
+PRODUCT_MODEL := OnePlus OP6xT
 PRODUCT_MANUFACTURER := OnePlus
 
 PRODUCT_BUILD_PROP_OVERRIDES += \
-PRODUCT_NAME=OnePlus6T \
-BUILD_PRODUCT=OnePlus6T \
-TARGET_DEVICE=OnePlus6T \
-PRODUCT_DEVICE=OnePlus6T
+PRODUCT_NAME=OP6xT \
+BUILD_PRODUCT=OP6xT \
+TARGET_DEVICE=OP6xT \
+PRODUCT_DEVICE=OP6xT

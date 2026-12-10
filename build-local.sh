@@ -53,9 +53,9 @@ stage=configure-device
 dest="$root/device/oneplus/$device"
 mkdir -p "$dest"
 # Clear only generated product files when changing kernel variants.
-rm -f "$dest/ofox_enchilada.mk" "$dest/prebuilt/Image.gz-dtb"
+rm -f "$dest/ofox_fajita.mk" "$dest/ofox_enchilada.mk" "$dest/ofox_op6xt.mk" "$dest/prebuilt/Image.gz-dtb"
 # Do not sync phone diagnostics or boot backups to the source checkout.
-(cd "$tree"; git ls-files -z -- Android.bp Android.mk AndroidProducts.mk BoardConfig.mk device.mk ofox_fajita.mk vendorsetup.sh system.prop bootctrl gpt-utils prebuilt recovery | tar --null -T - -cf -) | (cd "$dest"; tar -xf -)
+(cd "$tree"; git ls-files -z -- Android.bp Android.mk AndroidProducts.mk BoardConfig.mk device.mk ofox_op6xt.mk vendorsetup.sh system.prop bootctrl gpt-utils prebuilt recovery | tar --null -T - -cf -) | (cd "$dest"; tar -xf -)
 "$PYTHON3" "$tree/scripts/configure_device.py" "$dest" "$device" "$kernel"
 if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
   "$PYTHON3" "$tree/scripts/prepare_unified.py" "$root"
@@ -83,6 +83,9 @@ if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
   "$PYTHON3" "$tree/scripts/prepare_sideload_performance.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_sideload_cleanup.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_sideload_progress.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_theme_color_order.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_ui_layout.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_glyph_clipping.py" "$root"
   "$PYTHON3" "$tree/scripts/root_addons.py" "$root/.op6xt-assets"
   bash -c 'source "$1"; test "$FOX_VANILLA_BUILD:$OF_SUPPORT_ALL_BLOCK_OTA_UPDATES:$OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES:$OF_DONT_PATCH_ON_FRESH_INSTALLATION" = "0:1:1:1"' _ "$dest/vendorsetup.sh"
 fi

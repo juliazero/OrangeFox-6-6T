@@ -18,6 +18,6 @@
 
 LOCAL_PATH := $(call my-dir)
 
-ifeq ($(TARGET_DEVICE), fajita)
+ifeq ($(TARGET_DEVICE), op6xt)
 include $(call all-subdir-makefiles,$(LOCAL_PATH))
 endif
