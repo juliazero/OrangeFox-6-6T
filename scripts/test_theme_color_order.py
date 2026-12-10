@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile,subprocess,sys
-r=(Path(sys.argv[1]) if len(sys.argv)>1 else Path.home()/"fox_12.1-release-v59")/"bootable/recovery"
+if len(sys.argv)!=2: raise SystemExit("Usage: "+sys.argv[0]+" <Android source root>")
+r=Path(sys.argv[1])/"bootable/recovery"
 s=(r/"minuitwrp/resources.cpp").read_text()
 a=s.index('extern "C" bool res_uses_bgr_order(void)')
 b=s.index('int res_get_pixel_format',a)

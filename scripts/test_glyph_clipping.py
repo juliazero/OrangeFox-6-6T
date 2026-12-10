@@ -1,6 +1,8 @@
 from pathlib import Path
 import tempfile,subprocess,sys
-s=(Path.home()/"fox_12.1-release-v59/bootable/recovery/minuitwrp/truetype.cpp").read_text()
+if len(sys.argv)!=2: raise SystemExit("Usage: "+sys.argv[0]+" <Android source root>")
+root=Path(sys.argv[1])/"bootable/recovery"
+s=(root/"minuitwrp/truetype.cpp").read_text()
 a=s.index("int twrpTruetype::gr_ttf_copy_glyph_to_surface(")
 b=s.index("\nvoid twrpTruetype::gr_ttf_calcMaxFontHeight",a)
 prefix=r"""
