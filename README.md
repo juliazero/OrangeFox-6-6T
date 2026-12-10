@@ -24,7 +24,7 @@ See [installation details](docs/INSTALLATION.md) for experimental Android root-m
 
 ## Compatibility
 
-Tested on OnePlus 6T with OxygenOS 9–11 and selected custom ROMs based on Android 15–17. OnePlus 6 support is not yet physically verified. See [hardware validation](docs/VALIDATION.md) for exact test coverage.
+Tested on OnePlus 6T with OxygenOS 9-11 and custom ROMs spanning Android 9-17 (LineageOS 16.0-24.0). OnePlus 6 support is not yet physically verified. See [hardware validation](docs/VALIDATION.md) for exact test coverage.
 
 ## Development
 
