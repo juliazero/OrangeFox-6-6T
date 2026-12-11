@@ -85,6 +85,7 @@ if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
   "$PYTHON3" "$tree/scripts/prepare_ota_fbe_check.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_sideload_performance.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_sideload_cleanup.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_sideload_usb.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_sideload_progress.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_sideload_buffers.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_theme_color_order.py" "$root"

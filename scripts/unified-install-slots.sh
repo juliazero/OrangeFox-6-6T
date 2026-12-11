@@ -8,12 +8,32 @@ AB_Install_Recovery() {
         abort "Cannot create installation log."
     ui_print "- Checking both boot slots and preparing compatible images ..."
     ui_print "- Detailed log: $OP6XT_INSTALL_LOG"
-    if ! /system/bin/sh "$EX_DIR/op6xt-repack.sh" manual-image "$tool" "$EX_DIR/recovery.img" "" > "$OP6XT_INSTALL_LOG" 2>&1; then
+    # Stream only explicit status messages, retaining the complete diagnostic
+    # log and the actual repacker exit status (not the pipeline reader status).
+    local status_file rc line
+    status_file=$(mktemp /tmp/op6xt-install.status.XXXXXX) ||
+        abort "Cannot create installation status."
+    (
+        if /system/bin/sh "$EX_DIR/op6xt-repack.sh" manual-image "$tool" "$EX_DIR/recovery.img" ""; then
+            printf '0\n' > "$status_file"
+        else
+            rc=$?
+            printf '%s\n' "$rc" > "$status_file"
+        fi
+    ) 2>&1 | while IFS= read -r line || [ -n "$line" ]; do
+        printf '%s\n' "$line" >> "$OP6XT_INSTALL_LOG" || true
+        case "$line" in
+            'OP6xT progress: '*) ui_print "- ${line#OP6xT progress: }";;
+            'OP6xT: skipping incompatible inactive slot '*|'OP6xT: verified boot'*|'OP6xT: boot write failed;'*) ui_print "- $line";;
+        esac
+    done
+    rc=$(cat "$status_file")
+    rm -f "$status_file"
+    if [ "$rc" != 0 ]; then
         tail -n 40 "$OP6XT_INSTALL_LOG"
         abort "- Boot installation failed. See $OP6XT_INSTALL_LOG"
     fi
-    warning=$(grep -F 'OP6xT: skipping incompatible inactive slot' "$OP6XT_INSTALL_LOG" || true)
-    [ -z "$warning" ] || ui_print "- $warning"
+    local result
     result=$(grep -F 'OP6xT: recovery installed on ' "$OP6XT_INSTALL_LOG") ||
         abort "- Missing installation result. See $OP6XT_INSTALL_LOG"
     ui_print "- $result"

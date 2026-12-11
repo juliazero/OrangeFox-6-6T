@@ -2,6 +2,7 @@
 # Shared OP6xT recovery installer. No writes in prepare mode.
 set -eu
 fail() { echo "OP6xT: $*" >&2; exit 1; }
+progress() { printf 'OP6xT progress: %s\n' "$*"; }
 [ "$#" -ge 3 ] || fail "usage: $0 prepare TOOL RAMDISK BOOT OUTPUT | install TOOL RAMDISK BACKUP | current TOOL BACKUP | image TOOL IMAGE BACKUP | manual-image TOOL IMAGE BACKUP"
 mode=$1
 manual=0
@@ -131,6 +132,7 @@ prepare() (
     output=$2
     stage=$(mktemp -d "$work/slot.XXXXXX") || exit 1
     cd "$stage" || fail "cannot enter staging directory"
+    progress "Unpacking original boot image"
     "$tool" unpack -n -h "$original" > unpack.log 2>&1 || { cat unpack.log; fail "unpack failed"; }
     [ -s kernel ] && [ -s ramdisk.cpio ] && [ -s header ] || fail "missing boot components"
     fmt=$(sed -n 's/^RAMDISK_FMT[[:space:]]*\[\([^]]*\)\].*/\1/p' unpack.log | head -n 1)
@@ -139,6 +141,7 @@ prepare() (
     for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
         [ ! -e "$f" ] || op6xt_sha256 "$f" > "$f.expected" || fail "cannot hash $f"
     done
+    progress "Reading and validating Android ramdisk"
     "$tool" decompress ramdisk.cpio original.cpio || fail "cannot decompress original ramdisk"
     "$tool" decompress "$recovery" recovery.cpio || fail "cannot decompress recovery ramdisk"
     list original.cpio > original.list || fail "cannot list original ramdisk"
@@ -275,6 +278,7 @@ prepare() (
     else
         grep -Eq '^first_stage_ramdisk/(system/etc/)?fstab\.[A-Za-z0-9._-]+$' first-stage.list ||
             fail "missing first-stage fstab"
+        progress "Preserving Android first-stage files"
         # Obtain each entry's exact type, mode and owner from magiskboot.
         # Reject special nodes, non-root ownership and unsafe paths.
         : > entry-list
@@ -327,10 +331,13 @@ prepare() (
             ;;
         esac
     fi
+    progress "Compressing recovery ramdisk ($output_fmt); this may take a while"
     "$tool" "compress=$output_fmt" recovery.cpio ramdisk.cpio || fail "cannot compress merged ramdisk"
+    progress "Repacking boot image"
     "$tool" repack -n "$original" "$output" || fail "cannot repack boot"
     [ -s "$output" ] || fail "empty output"
     [ "$(stat -c %s "$output")" -le 67108864 ] || fail "boot exceeds 64 MiB"
+    progress "Verifying kernel, ramdisk and boot header"
     mkdir verify || fail "cannot create verification directory"
     cd verify || fail "cannot enter verification directory"
     "$tool" unpack -n -h "$output" > unpack.log 2>&1 || fail "cannot unpack result"
@@ -353,6 +360,7 @@ prepare_slot() (
     slot=$1
     block="/dev/block/by-name/boot$slot"
     [ -b "$block" ] || fail "missing $block"
+    progress "Slot $slot: reading original boot"
     dd if="$block" of="$work/original$slot.img" bs=1048576 || fail "backup failed"
     limit=$(blockdev --getsize64 "$block") || fail "cannot determine boot size"
     [ "$(stat -c %s "$work/original$slot.img")" = "$limit" ] || fail "short backup"
@@ -366,6 +374,7 @@ prepare_slot() (
     size=$(stat -c %s "$work/prepared$slot.img") || fail "cannot determine prepared size"
     [ "$size" -gt 0 ] && [ "$size" -le "$limit" ] || fail "boot image exceeds partition"
     truncate -s "$limit" "$work/prepared$slot.img" || fail "cannot pad boot image"
+    progress "Slot $slot: image prepared and verified"
 )
 
 preflight_slots() {
@@ -414,10 +423,12 @@ install)
     # may omit an incompatible inactive slot, never the active slot.
     preflight_slots "$slots" "$active" "$manual" || fail "slot preflight failed; no boot image written"
     slots=$prepared_slots
+    progress "Preflight complete; selected slots: $slots"
     # Optional persistent backups (GUI setting), before any write.
     if [ -n "$backup" ]; then
         case "$backup" in /data/*|/sdcard/*|/emmc/*|/usb*/*) ;; *) fail "unsupported backup path";; esac
         [ ! -e "$backup" ] || fail "backup directory already exists"
+        progress "Saving original boot backups"
         mkdir -p "$backup" || fail "cannot create persistent backup directory"
         for slot in $slots; do
             cp "$work/original$slot.img" "$backup/boot$slot.img" ||
@@ -428,6 +439,7 @@ install)
         sync || fail "cannot sync backups"
         echo "OP6xT: original boot backups saved to $backup"
     fi
+    progress "Checking original and prepared boot checksums"
     for slot in $slots; do
         original_hash=$(op6xt_sha256 "$work/original$slot.img") || fail "cannot hash original boot$slot"
         live_hash=$(op6xt_sha256 "/dev/block/by-name/boot$slot") || fail "cannot hash live boot$slot"
@@ -452,6 +464,7 @@ install)
     for slot in $slots; do
         block="/dev/block/by-name/boot$slot"
         written="$written $slot"
+        progress "Slot $slot: writing and verifying boot; do not reboot"
         if ! blockdev --setrw "$block" ||
            ! dd if="$work/prepared$slot.img" of="$block" bs=1048576 ||
            ! sync ||
@@ -460,6 +473,7 @@ install)
             echo "OP6xT: boot write failed; restoring original images" >&2
             for restore in $written; do
                 path="/dev/block/by-name/boot$restore"
+                progress "Slot $restore: restoring original boot"
                 if ! dd if="$work/original$restore.img" of="$path" bs=1048576 ||
                    ! sync || ! actual=$(op6xt_sha256 "$path") ||
                    [ "$actual" != "$(cat "$work/original$restore.sha256")" ]; then

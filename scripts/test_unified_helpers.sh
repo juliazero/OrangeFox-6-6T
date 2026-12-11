@@ -133,4 +133,5 @@ trap - EXIT
 echo 'Root-manager callback compatibility tests PASS'
 bash test_manual_slot_policy.sh
 bash test_lineage_repack.sh
+bash test_installer_progress.sh
 echo 'Unified installer and FBE helper tests PASS'
