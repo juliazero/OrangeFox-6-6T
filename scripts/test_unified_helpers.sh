@@ -131,4 +131,6 @@ test -f "$callback_staged/payload"
 rm -rf "$callback_tmp"
 trap - EXIT
 echo 'Root-manager callback compatibility tests PASS'
+bash test_manual_slot_policy.sh
+bash test_lineage_repack.sh
 echo 'Unified installer and FBE helper tests PASS'

@@ -2,8 +2,9 @@
 # Shared OP6xT recovery installer. No writes in prepare mode.
 set -eu
 fail() { echo "OP6xT: $*" >&2; exit 1; }
-[ "$#" -ge 3 ] || fail "usage: $0 prepare TOOL RAMDISK BOOT OUTPUT | install TOOL RAMDISK BACKUP | current TOOL BACKUP | image TOOL IMAGE BACKUP"
+[ "$#" -ge 3 ] || fail "usage: $0 prepare TOOL RAMDISK BOOT OUTPUT | install TOOL RAMDISK BACKUP | current TOOL BACKUP | image TOOL IMAGE BACKUP | manual-image TOOL IMAGE BACKUP"
 mode=$1
+manual=0
 tool=$2
 recovery=$3
 shift 3
@@ -79,7 +80,12 @@ elif [ "$mode" = current ]; then
     recovery="$work/current.cpio.gz"
     mode=install
     set -- "$backup" "$selected"
-elif [ "$mode" = image ]; then
+elif [ "$mode" = image ] || [ "$mode" = manual-image ]; then
+    if [ "$mode" = manual-image ]; then
+        [ "$#" -le 1 ] || fail "manual install cannot select an explicit slot"
+        [ "${OP6XT_WORK_ROOT:-/tmp}" = /tmp ] || fail "manual install requires recovery"
+        manual=1
+    fi
     [ "$#" -le 2 ] || fail "unexpected image arguments"
     mkdir "$work/input"
     (cd "$work/input" && "$tool" unpack -n "$recovery") ||
@@ -88,6 +94,37 @@ elif [ "$mode" = image ]; then
     [ -s "$recovery" ] || fail "supplied image has no ramdisk"
     mode=install
 fi
+# Parse magiskboot's tab-separated listing without awk (absent in LOS recovery).
+cpio_entry_meta() {
+    wanted=$1
+    tab=$(printf '\t')
+    found=0
+    while IFS="$tab" read -r perm uid gid size dev name; do
+        [ "$name" = "$wanted" ] || continue
+        [ "$found" = 0 ] || return 1
+        found=1
+        result="$perm $uid $gid"
+    done
+    [ "$found" = 1 ] || return 1
+    printf '%s\n' "$result"
+}
+permission_digit() {
+    case "$1" in
+      ---) echo 0;; --x) echo 1;; -w-) echo 2;; -wx) echo 3;;
+      r--) echo 4;; r-x) echo 5;; rw-) echo 6;; rwx) echo 7;;
+      *) return 1;;
+    esac
+}
+permission_octal() {
+    case "$1" in
+        [d-][r-][w-][x-][r-][w-][x-][r-][w-][x-]) ;;
+        *) return 1;;
+    esac
+    u=$(permission_digit "$(printf '%s' "$1" | cut -c2-4)") || return 1
+    g=$(permission_digit "$(printf '%s' "$1" | cut -c5-7)") || return 1
+    o=$(permission_digit "$(printf '%s' "$1" | cut -c8-10)") || return 1
+    printf '%s%s%s\n' "$u" "$g" "$o"
+}
 prepare() (
     set -eu
     original=$1
@@ -219,7 +256,8 @@ prepare() (
                 if grep -Eq '^cmdline=.*androidboot.super_partition=' header ||
                    grep -Eq '^(twres|system/bin/recovery|ramdisk-files.txt)$' original.list ||
                    ! grep -Eq '^os_version=(8|9)\.' header; then
-                    fail "original Android first_stage_ramdisk missing; restore verified ROM boot image first"
+                    echo "OP6xT: original Android first_stage_ramdisk missing; restore verified ROM boot image first" >&2
+                    exit 42
                 fi
                 echo "OP6xT: legacy boot image without first_stage_ramdisk"
                 ;;
@@ -246,19 +284,16 @@ prepare() (
             esac
             parent=${entry%/*}
             [ "$parent" != "$entry" ] || parent=
-            meta=$("$tool" cpio original.cpio "ls /$parent" |
-                awk -F '\t' -v name="$entry" '$NF==name {print $1 " " $2 " " $3}')
+            "$tool" cpio original.cpio "ls /$parent" > entry.meta ||
+                fail "cannot list parent: $parent"
+            meta=$(cpio_entry_meta "$entry" < entry.meta) ||
+                fail "missing or duplicate entry: $entry"
             set -- $meta
             [ "$#" -eq 3 ] && [ "$2" = 0 ] && [ "$3" = 0 ] ||
                 fail "unsupported ownership or missing entry: $entry"
             perm=$1
             case "$perm" in d?????????|-?????????) ;; *) fail "unsupported first-stage entry type: $entry";; esac
-            octal=$(printf '%s\n' "$perm" | awk '{
-                if(length($0)!=10 || substr($0,2) ~ /[^rwx-]/) exit 1
-                printf "%d%d%d", (substr($0,2,1)=="r")*4+(substr($0,3,1)=="w")*2+(substr($0,4,1)=="x"),
-                (substr($0,5,1)=="r")*4+(substr($0,6,1)=="w")*2+(substr($0,7,1)=="x"),
-                (substr($0,8,1)=="r")*4+(substr($0,9,1)=="w")*2+(substr($0,10,1)=="x")
-            }') || fail "unsupported first-stage permissions: $entry"
+            octal=$(permission_octal "$perm") || fail "unsupported first-stage permissions: $entry"
             case "$perm" in
                 d*) printf 'mkdir %s %s\n' "$octal" "$entry" >> entry-list;;
                 -*) dest="file.$(wc -l < entry-list)"
@@ -313,6 +348,48 @@ prepare() (
     [ "$actual" = "$expected" ] || fail "packed ramdisk mismatch"
     echo "OP6xT: verified merged boot $output"
 )
+# This helper is also exercised offline with real boot-image fixtures.
+prepare_slot() (
+    slot=$1
+    block="/dev/block/by-name/boot$slot"
+    [ -b "$block" ] || fail "missing $block"
+    dd if="$block" of="$work/original$slot.img" bs=1048576 || fail "backup failed"
+    limit=$(blockdev --getsize64 "$block") || fail "cannot determine boot size"
+    [ "$(stat -c %s "$work/original$slot.img")" = "$limit" ] || fail "short backup"
+    if prepare "$work/original$slot.img" "$work/prepared$slot.img"; then
+        :
+    else
+        status=$?
+        echo "OP6xT: preflight $slot failed (status $status)" >&2
+        exit "$status"
+    fi
+    size=$(stat -c %s "$work/prepared$slot.img") || fail "cannot determine prepared size"
+    [ "$size" -gt 0 ] && [ "$size" -le "$limit" ] || fail "boot image exceeds partition"
+    truncate -s "$limit" "$work/prepared$slot.img" || fail "cannot pad boot image"
+)
+
+preflight_slots() {
+    prepared_slots=
+    for candidate in $1; do
+        if prepare_slot "$candidate"; then
+            prepared_slots="$prepared_slots $candidate"
+        else
+            status=$?
+            if [ "$status" = 42 ] && [ "$3" = 1 ] && [ "$candidate" != "$2" ]; then
+                echo "OP6xT: skipping incompatible inactive slot $candidate; original left untouched" >&2
+            else
+                prepared_slots=
+                return 1
+            fi
+        fi
+    done
+    prepared_slots=$(printf '%s' "$prepared_slots" | sed 's/^ //') || return 1
+    [ -n "$prepared_slots" ] || return 1
+    if [ "$3" = 1 ]; then
+        case " $prepared_slots " in *" $2 "*) ;; *) return 1;; esac
+    fi
+}
+
 case "$mode" in
 prepare)
     [ "$#" -eq 2 ] || fail "prepare requires BOOT OUTPUT"
@@ -329,22 +406,14 @@ install)
         17819:|17819:enchilada|:enchilada|18801:|18801:fajita|:fajita) ;;
         *) fail "unsupported or conflicting OnePlus identity";;
     esac
-    case "$(getprop ro.boot.slot_suffix)" in _a) slots="_b _a";; _b) slots="_a _b";; *) fail "invalid active slot";; esac
-    # An automatic OTA reflash only touches the slots whose boot image changed.
-    # Manual install retains the existing inactive-first, both-slot behavior.
-    case "$selected" in _a|_b) slots="$selected";; esac
-    # Complete preparation for every selected slot before changing any partition.
-    for slot in $slots; do
-        block="/dev/block/by-name/boot$slot"
-        [ -b "$block" ] || fail "missing $block"
-        dd if="$block" of="$work/original$slot.img" bs=1048576 || fail "backup failed"
-        limit=$(blockdev --getsize64 "$block") || fail "cannot determine boot size"
-        [ "$(stat -c %s "$work/original$slot.img")" = "$limit" ] || fail "short backup"
-        prepare "$work/original$slot.img" "$work/prepared$slot.img" || fail "preflight $slot failed"
-        size=$(stat -c %s "$work/prepared$slot.img")
-        [ "$size" -gt 0 ] && [ "$size" -le "$limit" ] || fail "boot image exceeds partition"
-        truncate -s "$limit" "$work/prepared$slot.img" || fail "cannot pad boot image"
-    done
+    active=$(getprop ro.boot.slot_suffix)
+    case "$active" in _a) slots="_b _a";; _b) slots="_a _b";; *) fail "invalid active slot";; esac
+    # Explicit selections (OTA and Android) remain all-or-nothing.
+    case "$selected" in _a|_b|'_a _b'|'_b _a') slots="$selected";; esac
+    # Complete preparation before any write. Only manual ZIP installation
+    # may omit an incompatible inactive slot, never the active slot.
+    preflight_slots "$slots" "$active" "$manual" || fail "slot preflight failed; no boot image written"
+    slots=$prepared_slots
     # Optional persistent backups (GUI setting), before any write.
     if [ -n "$backup" ]; then
         case "$backup" in /data/*|/sdcard/*|/emmc/*|/usb*/*) ;; *) fail "unsupported backup path";; esac
@@ -378,6 +447,7 @@ install)
         [ "$(op6xt_sha256 "/dev/block/by-name/boot$selected")" = "$(cat "$work/original$selected.sha256")" ] ||
             fail "Android target changed during final preflight"
     fi
+    [ "$(getprop ro.boot.slot_suffix)" = "$active" ] || fail "active slot changed during preflight"
     written=""
     for slot in $slots; do
         block="/dev/block/by-name/boot$slot"
@@ -401,6 +471,7 @@ install)
         fi
         echo "OP6xT: verified boot$slot"
     done
+    echo "OP6xT: recovery installed on $slots"
     ;;
 *) fail "unknown mode";;
 esac
