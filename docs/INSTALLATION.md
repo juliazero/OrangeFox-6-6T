@@ -8,6 +8,16 @@ The ZIP is a one-shot installer with no runtime scripts or system overlay. Magis
 
 APatch installation was tested on a physical OnePlus 6T, including the updated-slot path through its backend and a successful running-slot installation through its app. Magisk 31.1 callback handling was tested offline against its bundled installer; KernelSU callback handling was tested with simulated metadata publication. End-to-end Magisk and KernelSU installations still require hardware validation. No universal root-preservation or ROM compatibility claim is made.
 
+### Kernel compatibility
+
+The installer preserves the kernel, appended DTB and other boot components from the target slot. It does not match the installed kernel against the bundled prebuilt kernels or a whitelist of hashes. It reads the target kernel's embedded IKCONFIG and uses LZMA only when support is confirmed (or the original ramdisk already uses LZMA). If IKCONFIG is absent, invalid or does not advertise LZMA, the original compression is retained. The final image is verified before either slot is written. A conservative 48 MiB working-image limit applies to page-aligned boot components, excluding partition padding and AVB trailers; the 64 MiB partition capacity is checked separately. This is a precaution, not a measured universal bootloader maximum.
+
+Native older SAR ramdisks are recognized structurally, and existing OP6xT no-first-stage layout records can be refreshed after a kernel replacement. Unknown or damaged first-stage layouts are still rejected. These checks do not imply that every custom kernel implements all recovery hardware and encryption features.
+
+### Shared installation policy
+
+Flash Current OrangeFox, Install Recovery Ramdisk (IMG or unpacked ramdisk) and the recovery ZIP use the same repacker and manual slot policy. They prepare both slots before writing and may skip only an explicitly incompatible inactive slot; the active slot must pass. Automatic OTA reinstall uses the exact changed slot(s), and the root-manager installer uses exactly its selected Android target with a persistent backup. These explicitly selected installs never silently skip a target. Kernel capability detection and boot component verification are identical for all recovery installation paths. Direct raw partition flashing and explicit kernel replacement are separate operations.
+
 ### Userdata compatibility
 
 FBE V1 and V2 are detected from the on-disk fscrypt policy, rather than the Android version. The recovery also compares the installed ROM's fstab and checks ext4 compatibility. An incompatible filesystem or FBE policy is not automatically modified. A/B OTA installation warns about security patch downgrades and audits the new slot's actual FBE configuration before the automatic OTA reboot. Back up important data; a cross-policy migration may require an explicit clean installation.

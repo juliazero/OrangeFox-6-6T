@@ -4,7 +4,7 @@ The shared OnePlus 6/6T tree is materialized into the Android product selected b
 
 ## Linux build
 
-Use a non-root Linux host with Python 3.10+, Git, Android repo, JDK 11, ccache and the Android build dependencies listed in [the CI workflow](.github/workflows/build.yml). Allow at least 60 GB for a fresh source checkout, plus space for intermediate build files.
+Use a non-root Linux host with Python 3.10+, Git, Android repo, JDK 11, ccache, BusyBox and the Android build dependencies listed in [the CI workflow](.github/workflows/build.yml). Allow at least 60 GB for a fresh source checkout, plus space for intermediate build files.
 
 ```sh
 export ORANGEFOX_UNIFIED=1
@@ -35,7 +35,7 @@ The root configuration uses the neutral op6xt template. The generator produces t
 - The Super backup/restore stages register the complete slot-specific retrofit group, require SHA-256 sidecars and restore using exclusive block access with readback verification. ROM version detection reads distribution-specific installed build properties.
 - Root add-ons are fetched from pinned official release assets, checked by SHA-256, and packaged without automatic root installation.
 - The unified ZIP dispatches Android installations through Magisk's update-binary or the root manager's customize.sh. Recovery retains its two-slot path; Android selects the running slot when idle or the next slot after a completed OTA. It requires a verified persistent backup, consistent OTA/slot state and a final pre-write check. No root module overlay is installed.
-- `bash scripts/test_unified_helpers.sh` exercises FBE parsing and mocked OTA/slot safety checks. Packaging runs this test, validates generated shell syntax and checks the actual shared runtime scripts inside both ramdisks.
+- `bash scripts/test_unified_helpers.sh` exercises FBE parsing, mocked OTA/slot safety checks, kernel IKCONFIG parsing with both native and BusyBox strings, and boot-layout/working-size checks. Packaging runs this test, validates generated shell syntax and checks the actual shared runtime scripts inside both ramdisks.
 - The packager verifies boot header v1 IDs, kernel LZMA support, 64 MiB image limits and the legacy runtime. Both images contain the same ramdisk. The installer checks both slots before writing and verifies boot image readback. A two-slot write is not atomic; keep independent backups.
 
 The normal build does not automatically publish a release or flash a phone. Local hardware diagnostics and development logs are excluded from Git.

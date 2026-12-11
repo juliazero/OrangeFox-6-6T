@@ -1,0 +1,92 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+source <(sed -n '/^kernel_config_markers() ($/,/^prepare() ($/p' unified-repack.sh | sed '$d')
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+# Mock only the codec executable; all kernel config parsing is production code.
+cat > codec <<'EOF'
+#!/bin/sh
+[ "$1" = decompress ] || exit 1
+gzip -dc "$2" > "$3"
+EOF
+chmod +x codec
+tool="$work/codec"
+python3 - <<'PY'
+import gzip,struct
+from pathlib import Path
+base=bytearray(128);base[56:60]=b"ARM\x64"
+config=b"CONFIG_ARM64=y\nCONFIG_BLK_DEV_INITRD=y\nCONFIG_RD_LZMA=y\n"
+def make(name,body,duplicate=False,raw=False):
+ b=bytes(base)+b"\0IKCFG_ST"+gzip.compress(body,mtime=0)+b"IKCFG_ED\0"
+ if duplicate:b+=b"IKCFG_ST\0"
+ Path(name).write_bytes(b if raw else gzip.compress(b,mtime=0))
+make("supported",config)
+make("supported-other",config+b"CONFIG_LOCALVERSION=\"-custom\"\n")
+make("raw",config,raw=True)
+make("unsupported",config.replace(b"CONFIG_RD_LZMA=y",b"# CONFIG_RD_LZMA is not set"))
+make("conflict",config+b"# CONFIG_RD_LZMA is not set\n")
+make("no-initrd",config.replace(b"CONFIG_BLK_DEV_INITRD=y",b"# CONFIG_BLK_DEV_INITRD is not set"))
+make("duplicate",config,True)
+Path("missing").write_bytes(gzip.compress(base))
+Path("broken").write_bytes(gzip.compress(bytes(base)+b"\0IKCFG_ST\x1f\x8bgarbageIKCFG_ED\0"))
+PY
+cases=0
+for scanner in native busybox; do
+    unset OP6XT_BUSYBOX
+    if [ "$scanner" = busybox ]; then
+        OP6XT_BUSYBOX=$(command -v busybox) || { echo "BusyBox not installed; cannot run portable scanner tests"; exit 1; }
+    fi
+    for image in supported supported-other raw; do
+        kernel_supports_lzma "$work/$image" || { echo "Rejected $scanner $image"; exit 1; }
+        cases=$((cases+1))
+    done
+    for image in unsupported conflict no-initrd duplicate missing broken; do
+        if kernel_supports_lzma "$work/$image"; then echo "Accepted $scanner $image"; exit 1; fi
+        cases=$((cases+1))
+    done
+done
+# No-first-stage layout recognition depends on evidence of native SAR or
+# an explicit OP6xT layout record, not a particular kernel or ROM hash.
+printf 'os_version=12.0.0\ncmdline=androidboot.hardware=qcom\n' > header
+printf '%s\n' init init.recovery.qcom.rc res system/bin/init system/bin/recovery system/etc/recovery.fstab > original.list
+native_sar_layout; cases=$((cases+1))
+printf 'twres\n' >> original.list
+if native_sar_layout; then exit 1; fi; cases=$((cases+1))
+sed -i '$d' original.list
+printf 'cmdline=androidboot.super_partition=system\n' >> header
+if native_sar_layout; then exit 1; fi; cases=$((cases+1))
+printf 'os_version=17.0.0\n' > header
+if native_sar_layout; then exit 1; fi; cases=$((cases+1))
+printf 'os_version=8.1.0\n' > header
+printf '%s\n' init init.recovery.qcom.rc res sbin/recovery etc/recovery.fstab > original.list
+native_sar_layout; cases=$((cases+1))
+digest=$(printf '%064d' 1)
+{
+ printf 'OP6xT-layout-v1:no-first-stage\ncompression=gzip\nkernel=%s\n' "$digest"
+ for f in kernel_dtb second dtb extra recovery_dtbo; do printf '%s=absent\n' "$f"; done
+ printf 'header=%s\n' "$digest"
+} > layout
+valid_no_first_stage_record layout; cases=$((cases+1))
+sed -i 's/^kernel=.*/kernel=bad/' layout
+if valid_no_first_stage_record layout; then exit 1; fi; cases=$((cases+1))
+# Working size is based on the actual boot header, not partition padding.
+cat > boot.log <<'EOF'
+HEADER_VER      [1]
+KERNEL_SZ       [22867955]
+RAMDISK_SZ      [20223708]
+SECOND_SZ       [0]
+RECOV_DTBO_SZ   [0]
+PAGESIZE        [4096]
+EOF
+expected=$((4096 + (22867955 + 4095) / 4096 * 4096 + (20223708 + 4095) / 4096 * 4096))
+[ "$(boot_working_size boot.log)" = "$expected" ]; cases=$((cases+1))
+[ "$expected" -lt 50331648 ]; cases=$((cases+1))
+sed -i 's/20223708/31771578/' boot.log
+[ "$(boot_working_size boot.log)" -gt 50331648 ]; cases=$((cases+1))
+printf 'RAMDISK_SZ [10]\n' >>boot.log
+if boot_working_size boot.log; then exit 1; fi; cases=$((cases+1))
+sed -i '$d;s/PAGESIZE        \[4096\]/PAGESIZE        [0]/' boot.log
+if boot_working_size boot.log; then exit 1; fi; cases=$((cases+1))
+echo "GENERIC_KERNEL_POLICY_PASS $cases cases"

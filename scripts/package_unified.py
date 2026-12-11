@@ -234,6 +234,8 @@ def package(source, kernels, output, root_assets=None, release=Release()):
         for version, image in images.items():
             (output / release.image_name(version)).write_bytes(image)
     with zipfile.ZipFile(archive) as z:
+        from verify_legacy_runtime import verify_shared_installer
+        verify_shared_installer(images, z, release)
         assert z.testzip() is None
         assert split_image(z.read("recovery.img"))[2] == ramdisk
         assert len(z.namelist()) == len(set(z.namelist()))

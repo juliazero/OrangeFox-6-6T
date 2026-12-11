@@ -14,7 +14,7 @@ AB_Install_Recovery() {
     status_file=$(mktemp /tmp/op6xt-install.status.XXXXXX) ||
         abort "Cannot create installation status."
     (
-        if /system/bin/sh "$EX_DIR/op6xt-repack.sh" manual-image "$tool" "$EX_DIR/recovery.img" ""; then
+        if /system/bin/sh "$EX_DIR/op6xt-repack.sh" image "$tool" "$EX_DIR/recovery.img" ""; then
             printf '0\n' > "$status_file"
         else
             rc=$?

@@ -37,6 +37,25 @@ def verify_inventory(d):
         raise ValueError('Stale ramdisk checksums: '+', '.join(bad))
     print(f'Final ramdisk checksum verification PASS ({len(checks)} files)')
 
+def verify_shared_installer(images, archive, release):
+    """Ensure every recovery and root-manager path ships identical core code."""
+    from package_unified import INSTALLER, root_installer_entries
+    here = Path(__file__).parent
+    core = (here / "unified-repack.sh").read_bytes()
+    for kernel, image in images.items():
+        d = entries(lzma.decompress(split_image(image)[2], format=lzma.FORMAT_ALONE))
+        mode, helper = d["system/bin/op6xt-repack.sh"]
+        if not stat.S_ISREG(mode) or not mode & 0o111 or helper != core:
+            raise ValueError(f"{kernel}: stale or non-executable shared repacker")
+    expected = root_installer_entries(release)
+    for name, data in expected.items():
+        if archive.namelist().count(name) != 1 or archive.read(name) != data:
+            raise ValueError(f"ZIP installer entry differs from source: {name}")
+    wrapper = (here / "unified-install-slots.sh").read_text()
+    if archive.read(INSTALLER).decode().count(wrapper) != 1:
+        raise ValueError("ZIP recovery wrapper differs from shared source")
+    print("SHARED_INSTALLER_CONSISTENCY_PASS: ZIP, 4.9 IMG, 4.19 IMG, root callbacks")
+
 def verify(image):
     _,_,r=split_image(image);d=entries(lzma.decompress(r,format=lzma.FORMAT_ALONE))
     verify_inventory(d)

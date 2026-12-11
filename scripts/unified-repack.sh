@@ -82,10 +82,11 @@ elif [ "$mode" = current ]; then
     mode=install
     set -- "$backup" "$selected"
 elif [ "$mode" = image ] || [ "$mode" = manual-image ]; then
+    # Legacy ZIP entry point, retained for compatibility. All manual recovery
+    # entry points use the same policy below.
     if [ "$mode" = manual-image ]; then
         [ "$#" -le 1 ] || fail "manual install cannot select an explicit slot"
         [ "${OP6XT_WORK_ROOT:-/tmp}" = /tmp ] || fail "manual install requires recovery"
-        manual=1
     fi
     [ "$#" -le 2 ] || fail "unexpected image arguments"
     mkdir "$work/input"
@@ -126,6 +127,128 @@ permission_octal() {
     o=$(permission_digit "$(printf '%s' "$1" | cut -c8-10)") || return 1
     printf '%s%s%s\n' "$u" "$g" "$o"
 }
+# Inspect the target kernel, not a preselected build or DTB fingerprint.
+# ToyBox fixed-string grep can stop at an embedded NUL; BusyBox grep
+# has no byte-offset option. Both provide strings with decimal offsets.
+# Verify the actual marker bytes afterwards, before extracting IKCONFIG.
+kernel_config_markers() (
+    image=$1
+    scratch=$2
+    export LC_ALL=C
+    if [ -n "${OP6XT_BUSYBOX:-}" ]; then
+        "$OP6XT_BUSYBOX" strings -t d -n 8 "$image" > "$scratch/strings" || exit 1
+    elif [ -x /system/bin/toybox ]; then
+        /system/bin/toybox strings -t d -n 8 "$image" > "$scratch/strings" || exit 1
+    else
+        strings -t d -n 8 "$image" > "$scratch/strings" || exit 1
+    fi
+    grep -F -e IKCFG_ST -e IKCFG_ED "$scratch/strings" > "$scratch/markers" || exit 1
+    while IFS= read -r row; do
+        row=$(printf '%s\n' "$row" | sed 's/^ *//') || exit 1
+        offset=${row%% *}
+        text=${row#* }
+        case "$offset" in ''|*[!0-9]*) exit 1;; esac
+        for marker in IKCFG_ST IKCFG_ED; do
+            case "$text" in
+                *"$marker"*)
+                    prefix=${text%%"$marker"*}
+                    rest=${text#*"$marker"}
+                    case "$rest" in *"$marker"*) exit 1;; esac
+                    printf '%s:%s\n' "$((offset + ${#prefix}))" "$marker"
+                    ;;
+            esac
+        done
+    done < "$scratch/markers"
+)
+
+kernel_supports_lzma() (
+    image=$1
+    scratch=$(mktemp -d "$work/kernel-config.XXXXXX") || exit 1
+    trap 'rm -rf "$scratch"' EXIT
+    # magiskboot handles compressed kernels; also support a raw ARM64 Image.
+    if ! "$tool" decompress "$image" "$scratch/kernel" >/dev/null 2>&1; then
+        cp "$image" "$scratch/kernel" || exit 1
+    fi
+    [ "$(od -An -tx1 -j56 -N4 "$scratch/kernel" | tr -d ' \n')" = 41524d64 ] || exit 1
+    kernel_config_markers "$scratch/kernel" "$scratch" > "$scratch/offsets" || exit 1
+    start=$(sed -n 's/:IKCFG_ST$//p' "$scratch/offsets") || exit 1
+    end=$(sed -n 's/:IKCFG_ED$//p' "$scratch/offsets") || exit 1
+    case "$start" in ''|*[!0-9]*) exit 1;; esac
+    case "$end" in ''|*[!0-9]*) exit 1;; esac
+    # Both markers must occur exactly once, in order, within the file.
+    [ "$(wc -l < "$scratch/offsets")" -eq 2 ] || exit 1
+    size=$(stat -c %s "$scratch/kernel") || exit 1
+    [ "$start" -le "$size" ] && [ "$end" -le "$((size - 8))" ] || exit 1
+    [ "$end" -gt "$((start + 8))" ] && [ "$((end - start - 8))" -le 1048576 ] || exit 1
+    [ "$(dd if="$scratch/kernel" bs=1 skip="$start" count=8 2>/dev/null)" = IKCFG_ST ] || exit 1
+    [ "$(dd if="$scratch/kernel" bs=1 skip="$end" count=8 2>/dev/null)" = IKCFG_ED ] || exit 1
+    dd if="$scratch/kernel" of="$scratch/config.gz" bs=1 skip="$((start + 8))" count="$((end - start - 8))" 2>/dev/null || exit 1
+    [ "$(od -An -tx1 -N2 "$scratch/config.gz" | tr -d ' \n')" = 1f8b ] || exit 1
+    "$tool" decompress "$scratch/config.gz" "$scratch/config" >/dev/null 2>&1 || exit 1
+    [ "$(stat -c %s "$scratch/config")" -le 2097152 ] || exit 1
+    for option in CONFIG_ARM64 CONFIG_BLK_DEV_INITRD CONFIG_RD_LZMA; do
+        [ "$(grep -Ec "^($option=|# $option is not set$)" "$scratch/config")" = 1 ] || exit 1
+        grep -Fxq "$option=y" "$scratch/config" || exit 1
+    done
+)
+
+# A no-first-stage record describes the boot layout. Its component hashes
+# are historical integrity observations, not a kernel compatibility allowlist.
+valid_no_first_stage_record() (
+    [ "$(wc -l < "$1")" -eq 9 ] || exit 1
+    [ "$(sed -n '1p' "$1")" = OP6xT-layout-v1:no-first-stage ] || exit 1
+    sed -n '2p' "$1" | grep -Eq '^compression=(gzip|lzma|lz4|lz4_legacy|xz)$' || exit 1
+    line=3
+    for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
+        value=$(sed -n "${line}p" "$1") || exit 1
+        case "$f" in
+          kernel|header) printf '%s\n' "$value" | grep -Eq "^$f=[0-9a-f]{64}$" || exit 1;;
+          *) printf '%s\n' "$value" | grep -Eq "^$f=(absent|[0-9a-f]{64})$" || exit 1;;
+        esac
+        line=$((line+1))
+    done
+)
+
+# Stock/native SAR recovery layouts used on OP6/6T before the first-stage
+# transition. Require independent structural evidence, not just OS version.
+native_sar_layout() (
+    grep -Eq '^os_version=(8|9|10|11|12|13)\.' header || exit 1
+    if grep -Eq '^cmdline=.*androidboot.super_partition=' header ||
+       grep -Eq '^(twres|system/bin/op6xt-repack.sh|ramdisk-files.txt|ramdisk-files.sha256sum|op6xt-boot-layout)$' original.list; then
+        exit 1
+    fi
+    for entry in init init.recovery.qcom.rc res; do
+        grep -Fxq "$entry" original.list || exit 1
+    done
+    if grep -Fxq sbin/recovery original.list && grep -Fxq etc/recovery.fstab original.list; then
+        exit 0
+    fi
+    for entry in system/bin/init system/bin/recovery system/etc/recovery.fstab; do
+        grep -Fxq "$entry" original.list || exit 1
+    done
+)
+
+# Header v0/v1/v2 components occupy page-aligned regions. magiskboot
+# reports sizes from the actual header, including the appended kernel DTB.
+boot_working_size() (
+    log=$1
+    version=$(sed -n 's/^HEADER_VER[[:space:]]*\[\([0-9][0-9]*\)\].*/\1/p' "$log")
+    page=$(sed -n 's/^PAGESIZE[[:space:]]*\[\([0-9][0-9]*\)\].*/\1/p' "$log")
+    case "$version" in 0|1|2) ;; *) exit 1;; esac
+    case "$page" in 2048|4096|8192|16384) ;; *) exit 1;; esac
+    total=$page
+    fields="KERNEL_SZ RAMDISK_SZ SECOND_SZ"
+    case "$version" in 1|2) fields="$fields RECOV_DTBO_SZ";; esac
+    case "$version" in 2) fields="$fields DTB_SZ";; esac
+    for field in $fields; do
+        size=$(sed -n "s/^$field[[:space:]]*\[\([0-9][0-9]*\)\].*/\1/p" "$log")
+        case "$size" in ''|*[!0-9]*) exit 1;; esac
+        [ "$size" -le 67108864 ] || exit 1
+        total=$((total + (size + page - 1) / page * page))
+    done
+    printf '%s\n' "$total"
+)
+
 prepare() (
     set -eu
     original=$1
@@ -157,22 +280,18 @@ prepare() (
     if "$tool" cpio recovery.cpio "exists $layout_record"; then
         "$tool" cpio recovery.cpio "rm $layout_record" || fail "cannot clear foreign layout record"
     fi
-    # Verified native SAR layouts with LZMA-capable kernels. Match all
-    # components, never infer compatibility from an Android version alone.
+    # Keep the original format unless the target kernel itself confirms
+    # LZMA initramfs support. Kernel, DTB and header digests remain readback
+    # checks only, independent of which ROM/custom kernel is installed.
     output_fmt=$fmt
-    native_sar=0
-    if [ -f kernel_dtb.expected ]; then
-        case "$(cat kernel.expected):$(cat kernel_dtb.expected):$(cat header.expected)" in
-          ac1a2063e93e2fa97adc0a3fcfe54ef58121acb15a4575f17c89d2fec6aa9566:f6d6a91f828e215ec4c70ae78588cce1807b53e8fc1e748a7e1afd66a8e89feb:19160d2b73d1a7041f7956bf4da0f7a35ee4d93cedaf56c44b5c4ac7bd0585cf)
+    if [ "$fmt" != lzma ]; then
+        progress "Checking target kernel initramfs compression support"
+        if kernel_supports_lzma "$stage/kernel"; then
             output_fmt=lzma
-            native_sar=17;;
-          2f0c8537e71a005c94cce1dad628adc56585d2b401426ef49640919a8bbd870c:f74a8fcd7888ba764cae6db3e3b3a35815173036b5661e1cecab2cc46fb148c4:7ed1f1f495d16e669b936ec78b2a762d3eb5fdff8a28a97a725b1910a13d58a0)
-            output_fmt=lzma; native_sar=18;;
-          8b3a56b4f07edecc84c067bb309f538228efe073d88a2fc99455e49dd408e36e:9e6a292a0ce8ef2c3675468a56e1f0951f66fe4ce79aa03542e29d90efcf046b:09330f4bd8f685c3358ce65c5721808f9f75bda6ac4574e4f29b3484f828cd25)
-            output_fmt=lzma; native_sar=19;;
-          b6babb28c547222e6d2ae1ee4106aadb06ba56927b2886ff7c9889103fc767b3:676a131b45ff7d42d66e43927ab1136b8616356d8b6b6b8a8ea99da014140b14:e8a17542b9b4002f2a1b3a8c6294e36befaf08b1f74786c1fc6d56999c0e7f74)
-            output_fmt=lzma; native_sar=20;;
-        esac
+            echo "OP6xT: target kernel confirms CONFIG_RD_LZMA=y"
+        else
+            echo "OP6xT: LZMA capability not confirmed; retaining original $fmt compression"
+        fi
     fi
     if [ ! -s first-stage.list ]; then
         # Preserve evidence of a previously accepted no-first-stage layout.
@@ -196,75 +315,25 @@ prepare() (
             grep -qx 'twres' original.list || fail "layout record without OP6xT recovery"
             "$tool" cpio original.cpio "extract $layout_record layout.original" ||
                 fail "cannot read boot layout record"
-            cmp layout.expected layout.original || fail "boot layout record mismatch"
+            valid_no_first_stage_record layout.original ||
+                fail "invalid no-first-stage boot layout record"
+            if grep -Eq '^cmdline=.*androidboot.super_partition=' header; then
+                fail "retrofit boot image requires first-stage ramdisk"
+            fi
+            if cmp -s layout.expected layout.original; then
+                echo "OP6xT: verified previously installed no-first-stage layout"
+            else
+                echo "OP6xT: refreshing no-first-stage layout for current boot components"
+            fi
             previous_layout=1
-            echo "OP6xT: verified previously installed no-first-stage layout"
         fi
         if [ "$previous_layout" = 0 ]; then
-            # Stock SAR boot images have no first_stage_ramdisk. After an
-            # OrangeFox installation the full boot digest necessarily changes.
-            # Recognize the original stock image OR an existing OP6xT recovery
-            # with the exact unchanged stock kernel, DTB and normalized header.
-            # Never accept a missing first-stage ramdisk based on OS version alone.
-            original_boot_hash=$(op6xt_sha256 "$original") || fail "cannot hash original boot"
-            if grep -qx 'system/bin/recovery' original.list &&
-               grep -qx 'system/bin/op6xt-repack.sh' original.list &&
-               grep -qx 'ramdisk-files.txt' original.list &&
-               grep -qx 'ramdisk-files.sha256sum' original.list &&
-               grep -qx 'twres' original.list &&
-               [ -s kernel_dtb ] && [ ! -e second ] && [ ! -e dtb ] &&
-               [ ! -e extra ] && [ ! -e recovery_dtbo ]; then
-                stock_components="$(cat kernel.expected):$(cat kernel_dtb.expected):$(cat header.expected)"
-                case "$stock_components" in
-                  a7ac2197e083c4ae30fb766b05f85786ebc3bb5a20bdc0ecddd2379ec968ab64:212bebb25233b7bbf93c8b8972c4cb9269b9d2a40b00c4c4242ee86e0f03ce5f:c02fc9714415f0389e367c4ed0a2d681ddf29c591feeb4337b52cc23f60958e1)
-                    original_boot_hash=2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9;;
-                  c3ad035cc9c651aef5b2700c13eb7026036e17ff51852d53c4bee57afe8950a0:3bba6b3703d15fa271572c2db436bfcb87e64f0207243e2871f3f3ff25c501f9:420573c09ad598ab6516d2adf42ad203681eeab64812315f4bb485f42933c882)
-                    original_boot_hash=8682a1565d30bbec07d897a7a14c94302973789325cde99707b57f6d45c60bfc;;
-                  5bd8e93624fb8a630e50ca2b4245a997c4d2762ce32b4f5e3befd3e7b42cc4ad:d26aea8a0c0ee45c65feebbd9492c9c46366c4957d121522b70125eb049d82a0:29ed7155fc3043dd42f844e29ad349cc6ad933548b15f94d8c980e65b7d9cb70)
-                    original_boot_hash=72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933;;
-                esac
+            if native_sar_layout; then
+                echo "OP6xT: recognized native SAR recovery ramdisk"
+            else
+                echo "OP6xT: original Android first_stage_ramdisk missing; unrecognized native recovery layout" >&2
+                exit 42
             fi
-            case "$original_boot_hash" in
-              2b8abba52e50317059c60c81ae3621b274b246f22dc09d629f8ba61c18b3b8d9)
-                grep -Eq '^os_version=9\.' header || fail "stock OOS9 header mismatch"
-                echo "OP6xT: verified OxygenOS 9.0.17 (fajita) stock SAR ramdisk"
-                ;;
-              8682a1565d30bbec07d897a7a14c94302973789325cde99707b57f6d45c60bfc)
-                grep -Eq '^os_version=10\.' header || fail "stock OOS10 header mismatch"
-                echo "OP6xT: verified OxygenOS 10.3.12 (fajita) stock SAR ramdisk"
-                ;;
-              6859581fceb04106956aeb465bfe91384568d46655289436b0fb9d148c410d90)
-                [ "$native_sar" = 17 ] || fail "LOS17 kernel components mismatch"
-                echo "OP6xT: verified LineageOS 17.1 stock SAR ramdisk"
-                ;;
-              71977aa3b7fb4840bdcf9295e6ccd96892c8e0c81d878914ccd3d39b26b667d7)
-                [ "$native_sar" = 18 ] || fail "LOS18 kernel components mismatch"
-                echo "OP6xT: verified LineageOS 18.1 stock SAR ramdisk"
-                ;;
-              c579931c3064c97a0624638ebab7c45e17f2213ef18637243c6f417759af58bd)
-                [ "$native_sar" = 19 ] || fail "LOS19 kernel components mismatch"
-                echo "OP6xT: verified LineageOS 19.1 stock SAR ramdisk"
-                ;;
-              8a948898fe8f56486161f9d16bb88cf6b629b5d32c0a0001d268942ffac84e2e)
-                [ "$native_sar" = 20 ] || fail "LOS20 kernel components mismatch"
-                echo "OP6xT: verified LineageOS 20 stock SAR ramdisk"
-                ;;
-              72b872481072e541148dc556989f09e7ffa94614c9fbf9d9fad90543b1b23933)
-                grep -qx 'os_version=11.0.0' header || fail "stock OOS11 header mismatch"
-                echo "OP6xT: verified OxygenOS 11.1.2.2 (fajita) stock SAR ramdisk"
-                ;;
-              *)
-                # Keep the existing legacy 8/9 path, but do not allow an
-                # overwritten or unverified Android 10+ image.
-                if grep -Eq '^cmdline=.*androidboot.super_partition=' header ||
-                   grep -Eq '^(twres|system/bin/recovery|ramdisk-files.txt)$' original.list ||
-                   ! grep -Eq '^os_version=(8|9)\.' header; then
-                    echo "OP6xT: original Android first_stage_ramdisk missing; restore verified ROM boot image first" >&2
-                    exit 42
-                fi
-                echo "OP6xT: legacy boot image without first_stage_ramdisk"
-                ;;
-            esac
         fi
         # Record output compression, not the original stock gzip compression.
         sed "s/^compression=.*/compression=$output_fmt/" layout.expected > layout.output
@@ -319,18 +388,6 @@ prepare() (
             }
         done < entry-list
     fi
-    # The verified LOS 24 SDM845 kernel supports LZMA. Its GZIP recovery
-    # exceeded the bootloader's working image size on physical fajita.
-    # Match the complete kernel and appended DTB, not an Android version.
-    # Other kernels retain their native compression and legacy layout record.
-    if [ -s first-stage.list ] && [ -f kernel_dtb.expected ]; then
-        case "$(cat kernel.expected):$(cat kernel_dtb.expected)" in
-          1eb32a0c4feae78d96ad8446e5e6d49b99c800378d7b4afe4a4dfde58b3c78fe:c840e6eb3f89c0e74eb839ec8d51688c089fa634f50f7017264018104e4a26dd)
-            output_fmt=lzma
-            echo "OP6xT: using LZMA for verified 4.19 kernel"
-            ;;
-        esac
-    fi
     progress "Compressing recovery ramdisk ($output_fmt); this may take a while"
     "$tool" "compress=$output_fmt" recovery.cpio ramdisk.cpio || fail "cannot compress merged ramdisk"
     progress "Repacking boot image"
@@ -348,6 +405,10 @@ prepare() (
             [ ! -e "$f" ] || fail "unexpected new boot component: $f"
         fi
     done
+    working_size=$(boot_working_size unpack.log) || fail "cannot determine packed boot working size"
+    echo "OP6xT: boot working image $working_size bytes (partition padding excluded)"
+    [ "$working_size" -le 50331648 ] ||
+        fail "boot exceeds conservative 48 MiB OP6/6T working-image limit; no safe compression selected"
     verified_fmt=$(sed -n 's/^RAMDISK_FMT[[:space:]]*\[\([^]]*\)\].*/\1/p' unpack.log | head -n 1)
     [ "$verified_fmt" = "$output_fmt" ] || fail "packed compression mismatch"
     actual=$(op6xt_sha256 ramdisk.cpio) || fail "cannot hash packed ramdisk"
@@ -399,6 +460,20 @@ preflight_slots() {
     fi
 }
 
+# No explicit slot selection means a manual operation from recovery, regardless
+# of whether the source is an IMG, raw ramdisk, or captured running recovery.
+# OTA and Android always supply an explicit selection and are all-or-nothing.
+install_slot_policy() {
+    case "$1:$2" in
+      /tmp:) printf '%s\n' 1;;
+      '/tmp:_a'|'/tmp:_b'|'/tmp:_a _b'|'/tmp:_b _a') printf '%s\n' 0;;
+      /data/adb:_a|/data/adb:_b)
+        [ -n "$3" ] || return 1
+        printf '%s\n' 0;;
+      *) return 1;;
+    esac
+}
+
 case "$mode" in
 prepare)
     [ "$#" -eq 2 ] || fail "prepare requires BOOT OUTPUT"
@@ -410,7 +485,8 @@ install)
     [ "$#" -le 2 ] || fail "unexpected install arguments"
     backup=${1:-}
     selected=${2:-}
-    case "$selected" in ''|_a|_b|'_a _b'|'_b _a') ;; *) fail "invalid slot selection";; esac
+    manual=$(install_slot_policy "${OP6XT_WORK_ROOT:-/tmp}" "$selected" "$backup") ||
+        fail "invalid installation slot policy or missing Android backup"
     case "$(getprop ro.boot.project_name):$(getprop ro.boot.project_codename)" in
         17819:|17819:enchilada|:enchilada|18801:|18801:fajita|:fajita) ;;
         *) fail "unsupported or conflicting OnePlus identity";;
@@ -419,7 +495,7 @@ install)
     case "$active" in _a) slots="_b _a";; _b) slots="_a _b";; *) fail "invalid active slot";; esac
     # Explicit selections (OTA and Android) remain all-or-nothing.
     case "$selected" in _a|_b|'_a _b'|'_b _a') slots="$selected";; esac
-    # Complete preparation before any write. Only manual ZIP installation
+    # Complete preparation before any write. All manual recovery installs
     # may omit an incompatible inactive slot, never the active slot.
     preflight_slots "$slots" "$active" "$manual" || fail "slot preflight failed; no boot image written"
     slots=$prepared_slots

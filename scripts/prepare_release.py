@@ -51,4 +51,6 @@ with zipfile.ZipFile(folder / release.zip_name) as archive:
         raise SystemExit("ZIP recovery image differs from 4.9 asset")
     if split_image(image)[2] != split_image((folder / release.image_name("4.19")).read_bytes())[2]:
         raise SystemExit("Recovery ramdisks differ")
+    from verify_legacy_runtime import verify_shared_installer
+    verify_shared_installer({"4.9": image, "4.19": (folder / release.image_name("4.19")).read_bytes()}, archive, release)
 print("RELEASE_ASSETS_PASS")
