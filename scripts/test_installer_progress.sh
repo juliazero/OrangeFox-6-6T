@@ -6,6 +6,7 @@ trap 'rm -rf "$w"' EXIT
 sed 's@/system/bin/sh@/bin/bash@g; s@/tmp/op6xt-install\.@'"$w"'/op6xt-install.@g' unified-install-slots.sh > "$w/wrapper"
 export EX_DIR="$w"
 touch "$w/magiskboot" "$w/recovery.img"
+echo dummy > "$w/op6xt-fast-lzma"
 cat > "$w/op6xt-repack.sh" <<'EOF'
 echo 'OP6xT progress: Slot _a: reading original boot'
 echo 'diagnostic details only' >&2

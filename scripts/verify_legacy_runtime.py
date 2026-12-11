@@ -42,13 +42,20 @@ def verify_shared_installer(images, archive, release):
     from package_unified import INSTALLER, root_installer_entries, root_dispatch
     here = Path(__file__).parent
     core = (here / "unified-repack.sh").read_bytes()
+    codecs=[]
     for kernel, image in images.items():
         d = entries(lzma.decompress(split_image(image)[2], format=lzma.FORMAT_ALONE))
         mode, helper = d["system/bin/op6xt-repack.sh"]
         if not stat.S_ISREG(mode) or not mode & 0o111 or helper != core:
             raise ValueError(f"{kernel}: stale or non-executable shared repacker")
+        mode, codec = d["system/bin/op6xt-fast-lzma"]
+        if not stat.S_ISREG(mode) or not mode & 0o111 or codec[:4] != b"\x7fELF" or codec[4] != 2 or codec[18:20] != b"\xb7\x00":
+            raise ValueError(f"{kernel}: invalid ARM64 fast LZMA compressor")
+        codecs.append(codec)
         if "system/bin/op6xt-slot-select" in d:
             raise ValueError(f"{kernel}: obsolete interactive selector")
+    if len(set(codecs)) != 1 or archive.namelist().count("op6xt-fast-lzma") != 1 or archive.read("op6xt-fast-lzma") != codecs[0]:
+        raise ValueError("Fast LZMA compressor differs between IMG and ZIP")
     if "op6xt-slot-select" in archive.namelist():
         raise ValueError("Obsolete interactive selector in ZIP")
     expected = root_installer_entries(release)

@@ -23,6 +23,8 @@ def make(name,body,duplicate=False,raw=False):
  if duplicate:b+=b"IKCFG_ST\0"
  Path(name).write_bytes(b if raw else gzip.compress(b,mtime=0))
 make("supported",config)
+make("gzip-lzma",config+b"CONFIG_RD_GZIP=y\n")
+make("gzip-conflict",config+b"CONFIG_RD_GZIP=y\n# CONFIG_RD_GZIP is not set\n")
 make("supported-other",config+b"CONFIG_LOCALVERSION=\"-custom\"\n")
 make("raw",config,raw=True)
 make("unsupported",config.replace(b"CONFIG_RD_LZMA=y",b"# CONFIG_RD_LZMA is not set"))
@@ -47,6 +49,28 @@ for scanner in native busybox; do
         cases=$((cases+1))
     done
 done
+# Capability detection and deterministic compression selection.
+[ "$(kernel_compression_capabilities "$work/gzip-lzma")" = "$(printf 'gzip\nlzma')" ]; cases=$((cases+1))
+[ "$(kernel_compression_capabilities "$work/gzip-conflict")" = lzma ]; cases=$((cases+1))
+check_candidates() {
+    [ "$(compression_candidates "$1" "$2" | paste -sd ' ' -)" = "$3" ]
+    cases=$((cases+1))
+}
+both=$(printf 'gzip\nlzma')
+check_candidates gzip "$both" "lzma1 lzma2 lzma gzip"
+check_candidates lzma "$both" "lzma1 lzma2 lzma gzip"
+check_candidates gzip "" gzip
+check_candidates gzip gzip gzip
+check_candidates lzma "" "lzma1 lzma2 lzma"
+check_candidates lz4_legacy "" lz4_legacy
+check_candidates xz "$both" "lzma1 lzma2 lzma gzip xz"
+check_candidates lz4 "$both" "lzma1 lzma2 lzma gzip lz4"
+check_candidates gzip lzma "lzma1 lzma2 lzma gzip"
+check_candidates lzma gzip "lzma1 lzma2 lzma gzip"
+check_candidates lz4_legacy gzip "gzip lz4_legacy"
+check_candidates xz lzma "lzma1 lzma2 lzma xz"
+if compression_candidates unknown "$both"; then exit 1; fi; cases=$((cases+1))
+
 # No-first-stage layout recognition depends on evidence of native SAR or
 # an explicit OP6xT layout record, not a particular kernel or ROM hash.
 printf 'os_version=12.0.0\ncmdline=androidboot.hardware=qcom\n' > header
@@ -83,6 +107,10 @@ EOF
 expected=$((4096 + (22867955 + 4095) / 4096 * 4096 + (20223708 + 4095) / 4096 * 4096))
 [ "$(boot_working_size boot.log)" = "$expected" ]; cases=$((cases+1))
 [ "$expected" -lt 50331648 ]; cases=$((cases+1))
+[ "$(boot_working_size boot.log 24868278)" = "$((4096 + (22867955 + 4095) / 4096 * 4096 + (24868278 + 4095) / 4096 * 4096))" ]; cases=$((cases+1))
+[ "$(boot_working_size boot.log 31771578)" -gt 50331648 ]; cases=$((cases+1))
+if boot_working_size boot.log 67108865; then exit 1; fi; cases=$((cases+1))
+if boot_working_size boot.log invalid; then exit 1; fi; cases=$((cases+1))
 sed -i 's/20223708/31771578/' boot.log
 [ "$(boot_working_size boot.log)" -gt 50331648 ]; cases=$((cases+1))
 printf 'RAMDISK_SZ [10]\n' >>boot.log

@@ -6,6 +6,7 @@ progress() { printf 'OP6xT progress: %s\n' "$*"; }
 [ "$#" -ge 3 ] || fail "usage: $0 prepare TOOL RAMDISK BOOT OUTPUT | install TOOL RAMDISK BACKUP | current TOOL BACKUP | image TOOL IMAGE BACKUP | manual-image TOOL IMAGE BACKUP"
 mode=$1
 entry_mode=$mode
+fast_codec="$(cd "$(dirname "$0")" && pwd)/op6xt-fast-lzma"
 tool=$2
 recovery=$3
 shift 3
@@ -67,13 +68,14 @@ capture_current() (
         "$tool" cpio "$work/current.cpio" "add 644 vendor/etc/vintf/manifest.xml $pristine" ||
             fail "cannot restore pristine VINTF manifest"
     fi
-    progress "Compressing captured recovery ramdisk"
-    "$tool" compress=gzip "$work/current.cpio" "$work/current.cpio.gz" ||
-        fail "cannot compress captured recovery"
 )
 if [ "$mode" = capture ]; then
     [ "$#" -eq 0 ] || fail "unexpected capture arguments"
     capture_current || fail "recovery capture failed"
+    # Standalone capture retains its compressed-output contract.
+    progress "Compressing captured recovery ramdisk"
+    "$tool" compress=gzip "$work/current.cpio" "$work/current.cpio.gz" ||
+        fail "cannot compress captured recovery"
     cp "$work/current.cpio.gz" "$recovery" || fail "cannot save capture"
     exit 0
 elif [ "$mode" = current ]; then
@@ -81,7 +83,7 @@ elif [ "$mode" = current ]; then
     selected=${1:-}
     case "$selected" in ''|_a|_b) ;; *) fail "invalid OTA slot selection";; esac
     capture_current || fail "recovery capture failed"
-    recovery="$work/current.cpio.gz"
+    recovery="$work/current.cpio"
     mode=install
     set -- "$backup" "$selected"
 elif [ "$mode" = image ] || [ "$mode" = manual-image ]; then
@@ -165,7 +167,7 @@ kernel_config_markers() (
     done < "$scratch/markers"
 )
 
-kernel_supports_lzma() (
+kernel_compression_capabilities() (
     image=$1
     scratch=$(mktemp -d "$work/kernel-config.XXXXXX") || exit 1
     trap 'rm -rf "$scratch"' EXIT
@@ -190,10 +192,23 @@ kernel_supports_lzma() (
     [ "$(od -An -tx1 -N2 "$scratch/config.gz" | tr -d ' \n')" = 1f8b ] || exit 1
     "$tool" decompress "$scratch/config.gz" "$scratch/config" >/dev/null 2>&1 || exit 1
     [ "$(stat -c %s "$scratch/config")" -le 2097152 ] || exit 1
-    for option in CONFIG_ARM64 CONFIG_BLK_DEV_INITRD CONFIG_RD_LZMA; do
+    for option in CONFIG_ARM64 CONFIG_BLK_DEV_INITRD; do
         [ "$(grep -Ec "^($option=|# $option is not set$)" "$scratch/config")" = 1 ] || exit 1
         grep -Fxq "$option=y" "$scratch/config" || exit 1
     done
+    for name in gzip lzma; do
+        case "$name" in gzip) option=CONFIG_RD_GZIP;; lzma) option=CONFIG_RD_LZMA;; esac
+        if [ "$(grep -Ec "^($option=|# $option is not set$)" "$scratch/config")" = 1 ] &&
+           grep -Fxq "$option=y" "$scratch/config"; then
+            printf '%s\n' "$name"
+        fi
+    done
+)
+
+# Compatibility helper used by existing kernel tests.
+kernel_supports_lzma() (
+    caps=$(kernel_compression_capabilities "$1") || exit 1
+    printf '%s\n' "$caps" | grep -Fxq lzma
 )
 
 # A no-first-stage record describes the boot layout. Its component hashes
@@ -248,9 +263,30 @@ boot_working_size() (
         size=$(sed -n "s/^$field[[:space:]]*\[\([0-9][0-9]*\)\].*/\1/p" "$log")
         case "$size" in ''|*[!0-9]*) exit 1;; esac
         [ "$size" -le 67108864 ] || exit 1
+        if [ "$field" = RAMDISK_SZ ] && [ "$#" = 2 ]; then
+            size=$2
+            case "$size" in ''|*[!0-9]*) exit 1;; esac
+            [ "$size" -le 67108864 ] || exit 1
+        fi
         total=$((total + (size + page - 1) / page * page))
     done
     printf '%s\n' "$total"
+)
+
+# Prefer fast LZMA whenever the target kernel supports it. Gzip (or
+# the known original codec) is the fallback for other kernels.
+# No trial compression or sampling before the first full encode.
+compression_candidates() (
+    original=$1
+    caps=$2
+    case "$original" in gzip|lzma|lz4|lz4_legacy|xz) ;; *) exit 1;; esac
+    if [ "$original" = lzma ] || printf '%s\n' "$caps" | grep -Fxq lzma; then
+        printf '%s\n' lzma1 lzma2 lzma
+    fi
+    if [ "$original" = gzip ] || printf '%s\n' "$caps" | grep -Fxq gzip; then
+        printf '%s\n' gzip
+    fi
+    case "$original" in lz4|lz4_legacy|xz) printf '%s\n' "$original";; esac
 )
 
 prepare() (
@@ -270,7 +306,13 @@ prepare() (
     done
     progress "Reading and validating Android ramdisk"
     "$tool" decompress ramdisk.cpio original.cpio || fail "cannot decompress original ramdisk"
-    "$tool" decompress "$recovery" recovery.cpio || fail "cannot decompress recovery ramdisk"
+    # Current recovery is already a verified raw CPIO. Do not compress it
+    # merely to decompress it again inside the target preparation.
+    if [ "$entry_mode" = current ]; then
+        cp "$recovery" recovery.cpio || fail "cannot stage captured ramdisk"
+    else
+        "$tool" decompress "$recovery" recovery.cpio || fail "cannot decompress recovery ramdisk"
+    fi
     list original.cpio > original.list || fail "cannot list original ramdisk"
     list recovery.cpio > recovery.list || fail "cannot list recovery ramdisk"
     grep -qx 'system/bin/recovery' recovery.list || fail "not an OrangeFox/TWRP recovery ramdisk"
@@ -284,19 +326,10 @@ prepare() (
     if "$tool" cpio recovery.cpio "exists $layout_record"; then
         "$tool" cpio recovery.cpio "rm $layout_record" || fail "cannot clear foreign layout record"
     fi
-    # Keep the original format unless the target kernel itself confirms
-    # LZMA initramfs support. Kernel, DTB and header digests remain readback
-    # checks only, independent of which ROM/custom kernel is installed.
-    output_fmt=$fmt
-    if [ "$fmt" != lzma ]; then
-        progress "Checking target kernel initramfs compression support"
-        if kernel_supports_lzma "$stage/kernel"; then
-            output_fmt=lzma
-            echo "OP6xT: target kernel confirms CONFIG_RD_LZMA=y"
-        else
-            echo "OP6xT: LZMA capability not confirmed; retaining original $fmt compression"
-        fi
-    fi
+    progress "Checking target kernel initramfs compression support"
+    caps=$(kernel_compression_capabilities "$stage/kernel") || caps=
+    candidates=$(compression_candidates "$fmt" "$caps") ||
+        fail "cannot select compatible ramdisk compression"
     if [ ! -s first-stage.list ]; then
         # Preserve evidence of a previously accepted no-first-stage layout.
         # This is an integrity/compatibility record, not a signature.
@@ -339,15 +372,6 @@ prepare() (
                 exit 42
             fi
         fi
-        # Record output compression, not the original stock gzip compression.
-        sed "s/^compression=.*/compression=$output_fmt/" layout.expected > layout.output
-        mv layout.output layout.expected
-        # Only record layouts after all initial compatibility checks succeed.
-        "$tool" cpio recovery.cpio "add 644 $layout_record layout.expected" ||
-            fail "cannot save boot layout record"
-        "$tool" cpio recovery.cpio "extract $layout_record layout.verify" ||
-            fail "cannot verify boot layout record"
-        cmp layout.expected layout.verify || fail "boot layout record changed"
     else
         grep -Eq '^first_stage_ramdisk/(system/etc/)?fstab\.[A-Za-z0-9._-]+$' first-stage.list ||
             fail "missing first-stage fstab"
@@ -392,8 +416,57 @@ prepare() (
             }
         done < entry-list
     fi
-    progress "Compressing recovery ramdisk ($output_fmt); this may take a while"
-    "$tool" "compress=$output_fmt" recovery.cpio ramdisk.cpio || fail "cannot compress merged ramdisk"
+    # Try the preferred codec, then fallbacks only if it cannot fit.
+    # An optional layout record describes the actual selected output format.
+    output_fmt=
+    for candidate in $candidates; do
+        case "$candidate" in lzma1|lzma2|lzma) trial=lzma;; *) trial=$candidate;; esac
+        if [ ! -s first-stage.list ]; then
+            sed "s/^compression=.*/compression=$trial/" layout.expected > layout.output ||
+                fail "cannot create layout record"
+            "$tool" cpio recovery.cpio "add 644 $layout_record layout.output" ||
+                fail "cannot save boot layout record"
+            "$tool" cpio recovery.cpio "extract $layout_record layout.verify" ||
+                fail "cannot verify boot layout record"
+            cmp layout.output layout.verify || fail "boot layout record changed"
+        fi
+        rm -f ramdisk.cpio
+        case "$candidate" in
+          lzma1|lzma2)
+            if [ ! -x "$fast_codec" ]; then
+                progress "Fast LZMA helper unavailable; trying next compatible codec"
+                continue
+            fi
+            progress "Compressing recovery ramdisk (fast LZMA ${candidate#lzma})"
+            "$fast_codec" "${candidate#lzma}" < recovery.cpio > ramdisk.cpio ||
+                fail "fast LZMA compression failed";;
+          *)
+            progress "Compressing recovery ramdisk ($candidate)"
+            "$tool" "compress=$candidate" recovery.cpio ramdisk.cpio ||
+                fail "cannot compress merged ramdisk";;
+        esac
+        [ -s ramdisk.cpio ] || fail "empty compressed ramdisk"
+        size=$(stat -c %s ramdisk.cpio) || fail "cannot determine ramdisk size"
+        if [ "$size" -gt 67108864 ]; then
+            progress "$candidate exceeds boot capacity; trying next compatible codec"
+            continue
+        fi
+        estimated=$(boot_working_size unpack.log "$size") ||
+            fail "cannot determine candidate boot size"
+        if [ "$estimated" -gt 50331648 ]; then
+            progress "$candidate boot image is $estimated bytes; trying stronger compression"
+            continue
+        fi
+        # Independently decode the chosen stream and compare the entire CPIO,
+        # not just the compressed byte sequence after boot repacking.
+        "$tool" decompress ramdisk.cpio decoded.cpio || fail "cannot decode compressed ramdisk"
+        cmp recovery.cpio decoded.cpio || fail "compressed ramdisk content mismatch"
+        rm -f decoded.cpio
+        output_fmt=$trial
+        progress "Selected $candidate compression ($estimated bytes boot image)"
+        break
+    done
+    [ -n "$output_fmt" ] || fail "no compatible compression fits the conservative 48 MiB boot limit"
     progress "Repacking boot image"
     "$tool" repack -n "$original" "$output" || fail "cannot repack boot"
     [ -s "$output" ] || fail "empty output"

@@ -49,10 +49,10 @@ echo "- Detailed log: $log"
 quiet_run() {
     "$@" >> "$log" 2>&1 || { tail -n 40 "$log" >&2; return 1; }
 }
-quiet_run "$bb" unzip -oq "$zip" recovery.img magiskboot op6xt-repack.sh op6xt-android-guard.sh -d "$work" || fail "ZIP extraction failed"
-chmod 0700 "$work/magiskboot"
+quiet_run "$bb" unzip -oq "$zip" recovery.img magiskboot op6xt-repack.sh op6xt-android-guard.sh op6xt-fast-lzma -d "$work" || fail "ZIP extraction failed"
+chmod 0700 "$work/magiskboot" "$work/op6xt-fast-lzma"
 [ -s "$work/recovery.img" ] && [ -s "$work/op6xt-repack.sh" ] &&
-    [ -s "$work/op6xt-android-guard.sh" ] || fail "incomplete ZIP"
+    [ -s "$work/op6xt-android-guard.sh" ] && [ -s "$work/op6xt-fast-lzma" ] || fail "incomplete ZIP"
 . "$work/op6xt-android-guard.sh"
 plan=$(android_install_plan) || fail "OTA state or boot slot cannot be verified; install from recovery"
 case "$plan" in

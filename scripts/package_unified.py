@@ -214,6 +214,11 @@ def package(source, kernels, output, root_assets=None, release=Release()):
         text = patch_installer(original.read(INSTALLER).decode(),
                                pathlib.Path(__file__).with_name("unified-install-slots.sh").read_text(), release)
         installer_entries = root_installer_entries(release)
+        from verify_legacy_runtime import entries
+        mode, codec = entries(lzma.decompress(ramdisk, format=lzma.FORMAT_ALONE))["system/bin/op6xt-fast-lzma"]
+        if not mode & 0o111:
+            raise ValueError("Fast LZMA compressor is not executable")
+        installer_entries["op6xt-fast-lzma"] = codec
         archive = output / release.zip_name
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for info in original.infolist():

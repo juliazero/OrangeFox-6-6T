@@ -4,6 +4,8 @@ AB_Install_Recovery() {
     local tool="$EX_DIR/magiskboot"
     [ -f "$tool" ] || abort "Bundled magiskboot is missing."
     chmod 0755 "$tool" || abort "Cannot make magiskboot executable."
+    [ -s "$EX_DIR/op6xt-fast-lzma" ] || abort "Bundled fast LZMA compressor is missing."
+    chmod 0700 "$EX_DIR/op6xt-fast-lzma" || abort "Cannot make fast LZMA compressor executable."
     OP6XT_INSTALL_LOG=$(mktemp /tmp/op6xt-install.log.XXXXXX) ||
         abort "Cannot create installation log."
     ui_print "Preparing selected boot slots with their original first-stage files..."
