@@ -92,19 +92,28 @@ for name in Magisk.zip uninstall.zip APatch.zip APatch-uninstall.zip; do
 done
 # Reject any change in OTA state, running slot or selected target.
 android_plan_matches "$plan" || fail "OTA state or slot changed during preparation"
-case "$plan" in
-  idle:*) echo "- Installing recovery on the running slot: $target";;
-  post-ota:*) echo "- Completed OTA detected. Installing recovery on the new slot: $target"
-              echo "- Preserving the running slot: $slot";;
-esac
 echo "- Original boot backup: $backup"
 echo "- Recovery installation may remove existing root. Reboot to recovery first."
-# Use the same verified image merge and rollback as the recovery ZIP.
-echo "- Backing up, repacking and verifying boot image"
-OP6XT_WORK_ROOT=/data/adb OP6XT_BUSYBOX="$bb" OP6XT_ANDROID_PLAN="$plan" \
-    quiet_run /system/bin/sh "$work/op6xt-repack.sh" image "$work/magiskboot" "$work/recovery.img" "$backup" "$target" ||
-    fail "recovery installation failed; see $log"
-case "$plan" in
-  post-ota:*) echo "- OrangeFox installed on the updated slot. You can now reboot to recovery.";;
-  *) echo "- OrangeFox installed and verified. Reboot to recovery manually.";;
-esac
+# Stream the same progress protocol as recovery ZIP and GUI. Preserve
+# the child exit status separately from the reader and log every line.
+status_file="$work/repack.status"
+(
+    if OP6XT_WORK_ROOT=/data/adb OP6XT_BUSYBOX="$bb" OP6XT_ANDROID_PLAN="$plan" \
+        /system/bin/sh "$work/op6xt-repack.sh" image "$work/magiskboot" "$work/recovery.img" "$backup" "$target"; then
+        printf '0\n' > "$status_file"
+    else
+        rc=$?
+        printf '%s\n' "$rc" > "$status_file"
+    fi
+) 2>&1 | while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line" >> "$log"
+    case "$line" in
+        'OP6xT progress: '*) echo "- ${line#OP6xT progress: }";;
+        'OP6xT: recovery installed on '*) ;;
+        'OP6xT: '*) echo "- ${line#OP6xT: }";;
+    esac
+done
+[ "$(cat "$status_file" 2>/dev/null)" = 0 ] || fail "recovery installation failed; see $log"
+result=$(grep '^OP6xT: recovery installed on ' "$log") || fail "missing installation result; see $log"
+echo "- ${result#OP6xT: }"
+echo "- Reboot to recovery manually."

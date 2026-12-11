@@ -25,7 +25,9 @@ patch('twrpRepacker.cpp','''    command += " " + Op6xtShellQuote(backup);
     DataManager::SetProgress(0);
     gui_print("Preparing selected boot slots with their original first-stage files...\\n");''')
 patch('twrpRepacker.hpp','bool Flash_Current_Twrp();','bool Flash_Current_Twrp();\n        bool Flash_Current_Twrp_For_Slots(const std::string& selected);')
-patch('twrpRepacker.cpp','bool twrpRepacker::Flash_Current_Twrp() {','''bool twrpRepacker::Flash_Current_Twrp_For_Slots(const std::string& selected) {
+# Insert on an unpatched tree; already-staged trees retain the method.
+if 'bool twrpRepacker::Flash_Current_Twrp_For_Slots(' not in (root/'twrpRepacker.cpp').read_text():
+ patch('twrpRepacker.cpp','bool twrpRepacker::Flash_Current_Twrp() {','''bool twrpRepacker::Flash_Current_Twrp_For_Slots(const std::string& selected) {
     if (selected != "_a" && selected != "_b" && selected != "_a _b" && selected != "_b _a") {
         LOGERR("OP6xT: cannot identify changed boot slots; recovery not reinstalled\\n");
         return false;
@@ -47,4 +49,28 @@ patch('orangefox.cpp','''\tif (DataManager::GetIntValue(TW_AUTO_REFLASHTWRP_VAR)
 \t\tif (ok) TWFunc::IsRecoveryOverwritten(true);
 \t\telse gui_print_color("error", "Automatic recovery reinstall failed. ROM installation has completed; reinstall recovery before rebooting if required.\\n");
 \t}''')
-print('OTA slot selection source stage OK')
+# Auto reflash only the inactive slot, even if an updater touched both.
+# Retain the previous checksum gate so a legacy ROM that only modified the
+# booted slot cannot cause us to repack an unrelated inactive ROM.
+old_method = r"""bool twrpRepacker::Flash_Current_Twrp_For_Slots(const std::string& selected) {
+    if (selected != "_a" && selected != "_b" && selected != "_a _b" && selected != "_b _a") {
+        LOGERR("OP6xT: cannot identify changed boot slots; recovery not reinstalled\n");
+        return false;
+    }
+    return Op6xtRepackRecovery("current", "", DataManager::GetIntValue("tw_repack_backup_first") != 0, selected);
+}"""
+new_method = r"""bool twrpRepacker::Flash_Current_Twrp_For_Slots(const std::string& selected) {
+    const auto running = android::base::GetProperty("ro.boot.slot_suffix", "");
+    if (running != "_a" && running != "_b") {
+        LOGERR("OP6xT: cannot identify booted slot for OTA reflash\n");
+        return false;
+    }
+    const std::string target = running == "_a" ? "_b" : "_a";
+    if (selected != target && selected != "_a _b" && selected != "_b _a") {
+        LOGERR("OP6xT: inactive boot was not verified as changed; recovery not reinstalled\n");
+        return false;
+    }
+    return Op6xtRepackRecovery("current", "", DataManager::GetIntValue("tw_repack_backup_first") != 0, target);
+}"""
+patch('twrpRepacker.cpp', old_method, new_method)
+print('OTA inactive-slot-only source stage OK')

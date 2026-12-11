@@ -32,8 +32,8 @@ for outcome in 0 42 missing; do
     ! grep -F 'UI: diagnostic details only' "$w/ui.$outcome"
     [[ -z "$(find "$w" -name 'op6xt-install.status.*')" ]]
 done
-grep -F 'UI: - OP6xT: recovery installed on _a' "$w/ui.0"
-! grep -F 'UI: - OP6xT: recovery installed on _a' "$w/ui.42"
+grep -F 'UI: - recovery installed on _a' "$w/ui.0"
+! grep -F 'UI: - recovery installed on _a' "$w/ui.42"
 grep -F 'ABORT:' "$w/ui.42"
 grep -F 'ABORT:' "$w/ui.missing"
 echo INSTALLER_PROGRESS_PASS

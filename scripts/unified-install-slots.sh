@@ -6,7 +6,7 @@ AB_Install_Recovery() {
     chmod 0755 "$tool" || abort "Cannot make magiskboot executable."
     OP6XT_INSTALL_LOG=$(mktemp /tmp/op6xt-install.log.XXXXXX) ||
         abort "Cannot create installation log."
-    ui_print "- Checking both boot slots and preparing compatible images ..."
+    ui_print "Preparing selected boot slots with their original first-stage files..."
     ui_print "- Detailed log: $OP6XT_INSTALL_LOG"
     # Stream only explicit status messages, retaining the complete diagnostic
     # log and the actual repacker exit status (not the pipeline reader status).
@@ -24,7 +24,8 @@ AB_Install_Recovery() {
         printf '%s\n' "$line" >> "$OP6XT_INSTALL_LOG" || true
         case "$line" in
             'OP6xT progress: '*) ui_print "- ${line#OP6xT progress: }";;
-            'OP6xT: skipping incompatible inactive slot '*|'OP6xT: verified boot'*|'OP6xT: boot write failed;'*) ui_print "- $line";;
+            'OP6xT: recovery installed on '*) ;;
+            'OP6xT: '*) ui_print "- ${line#OP6xT: }";;
         esac
     done
     rc=$(cat "$status_file")
@@ -36,5 +37,5 @@ AB_Install_Recovery() {
     local result
     result=$(grep -F 'OP6xT: recovery installed on ' "$OP6XT_INSTALL_LOG") ||
         abort "- Missing installation result. See $OP6XT_INSTALL_LOG"
-    ui_print "- $result"
+    ui_print "- ${result#OP6xT: }"
 }

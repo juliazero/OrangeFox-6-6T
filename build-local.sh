@@ -60,6 +60,7 @@ rm -f "$dest/ofox_fajita.mk" "$dest/ofox_enchilada.mk" "$dest/ofox_op6xt.mk" "$d
 if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
   "$PYTHON3" "$tree/scripts/prepare_shared_gutters.py" "$root" --restore
   "$PYTHON3" "$tree/scripts/prepare_unified.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_repack_progress.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_cpu_rendering.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_rom_identity.py" "$root"
   # Include the stock-ROM crypto profiles in the production unified build.

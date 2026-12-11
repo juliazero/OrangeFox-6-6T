@@ -5,7 +5,7 @@ fail() { echo "OP6xT: $*" >&2; exit 1; }
 progress() { printf 'OP6xT progress: %s\n' "$*"; }
 [ "$#" -ge 3 ] || fail "usage: $0 prepare TOOL RAMDISK BOOT OUTPUT | install TOOL RAMDISK BACKUP | current TOOL BACKUP | image TOOL IMAGE BACKUP | manual-image TOOL IMAGE BACKUP"
 mode=$1
-manual=0
+entry_mode=$mode
 tool=$2
 recovery=$3
 shift 3
@@ -53,8 +53,10 @@ capture_current() (
         awk '$2!="./system/etc/twrp.flags"' /ramdisk-files.sha256sum > "$work/checksums" ||
             fail "cannot read recovery checksums"
     fi
+    progress "Verifying running recovery files"
     sha256sum --status -c "$work/checksums" ||
         fail "running recovery files modified; boot a clean IMG first"
+    progress "Capturing current recovery ramdisk"
     /system/bin/cpio -H newc -o < /ramdisk-files.txt > "$work/current.cpio" ||
         fail "cannot capture recovery ramdisk"
     "$tool" cpio "$work/current.cpio" \
@@ -65,6 +67,7 @@ capture_current() (
         "$tool" cpio "$work/current.cpio" "add 644 vendor/etc/vintf/manifest.xml $pristine" ||
             fail "cannot restore pristine VINTF manifest"
     fi
+    progress "Compressing captured recovery ramdisk"
     "$tool" compress=gzip "$work/current.cpio" "$work/current.cpio.gz" ||
         fail "cannot compress captured recovery"
 )
@@ -76,7 +79,7 @@ if [ "$mode" = capture ]; then
 elif [ "$mode" = current ]; then
     [ "$#" -le 1 ] || fail "unexpected current arguments"
     selected=${1:-}
-    case "$selected" in ''|_a|_b|'_a _b'|'_b _a') ;; *) fail "invalid OTA slot selection";; esac
+    case "$selected" in ''|_a|_b) ;; *) fail "invalid OTA slot selection";; esac
     capture_current || fail "recovery capture failed"
     recovery="$work/current.cpio.gz"
     mode=install
@@ -89,6 +92,7 @@ elif [ "$mode" = image ] || [ "$mode" = manual-image ]; then
         [ "${OP6XT_WORK_ROOT:-/tmp}" = /tmp ] || fail "manual install requires recovery"
     fi
     [ "$#" -le 2 ] || fail "unexpected image arguments"
+    progress "Unpacking supplied recovery image"
     mkdir "$work/input"
     (cd "$work/input" && "$tool" unpack -n "$recovery") ||
         fail "cannot unpack supplied recovery image"
@@ -438,38 +442,25 @@ prepare_slot() (
     progress "Slot $slot: image prepared and verified"
 )
 
-preflight_slots() {
-    prepared_slots=
-    for candidate in $1; do
-        if prepare_slot "$candidate"; then
-            prepared_slots="$prepared_slots $candidate"
-        else
-            status=$?
-            if [ "$status" = 42 ] && [ "$3" = 1 ] && [ "$candidate" != "$2" ]; then
-                echo "OP6xT: skipping incompatible inactive slot $candidate; original left untouched" >&2
-            else
-                prepared_slots=
-                return 1
-            fi
-        fi
-    done
-    prepared_slots=$(printf '%s' "$prepared_slots" | sed 's/^ //') || return 1
-    [ -n "$prepared_slots" ] || return 1
-    if [ "$3" = 1 ]; then
-        case " $prepared_slots " in *" $2 "*) ;; *) return 1;; esac
-    fi
-}
-
-# No explicit slot selection means a manual operation from recovery, regardless
-# of whether the source is an IMG, raw ramdisk, or captured running recovery.
-# OTA and Android always supply an explicit selection and are all-or-nothing.
+# Every installation has exactly one target. The booted slot is immutable
+# until reboot; neither this function nor the installer activates a slot.
+# Recovery OTA callers may request only the opposite slot, via current mode.
+# Android callers must supply the target in the verified update_engine plan.
 install_slot_policy() {
-    case "$1:$2" in
-      /tmp:) printf '%s\n' 1;;
-      '/tmp:_a'|'/tmp:_b'|'/tmp:_a _b'|'/tmp:_b _a') printf '%s\n' 0;;
-      /data/adb:_a|/data/adb:_b)
-        [ -n "$3" ] || return 1
-        printf '%s\n' 0;;
+    case "$3" in _a) inactive=_b;; _b) inactive=_a;; *) return 1;; esac
+    case "$1:$2:$4" in
+      /tmp:current:|/tmp:install:|/tmp:image:|/tmp:manual-image:)
+        printf '%s\n' "$3";;
+      /tmp:current:"$inactive")
+        printf '%s\n' "$inactive";;
+      /data/adb:image:_a|/data/adb:image:_b)
+        [ -n "$5" ] || return 1
+        case "$6" in
+          "idle:$3:$3") [ "$4" = "$3" ] || return 1;;
+          "post-ota:$3:$inactive") [ "$4" = "$inactive" ] || return 1;;
+          *) return 1;;
+        esac
+        printf '%s\n' "$4";;
       *) return 1;;
     esac
 }
@@ -485,21 +476,25 @@ install)
     [ "$#" -le 2 ] || fail "unexpected install arguments"
     backup=${1:-}
     selected=${2:-}
-    manual=$(install_slot_policy "${OP6XT_WORK_ROOT:-/tmp}" "$selected" "$backup") ||
-        fail "invalid installation slot policy or missing Android backup"
     case "$(getprop ro.boot.project_name):$(getprop ro.boot.project_codename)" in
         17819:|17819:enchilada|:enchilada|18801:|18801:fajita|:fajita) ;;
         *) fail "unsupported or conflicting OnePlus identity";;
     esac
     active=$(getprop ro.boot.slot_suffix)
-    case "$active" in _a) slots="_b _a";; _b) slots="_a _b";; *) fail "invalid active slot";; esac
-    # Explicit selections (OTA and Android) remain all-or-nothing.
-    case "$selected" in _a|_b|'_a _b'|'_b _a') slots="$selected";; esac
-    # Complete preparation before any write. All manual recovery installs
-    # may omit an incompatible inactive slot, never the active slot.
-    preflight_slots "$slots" "$active" "$manual" || fail "slot preflight failed; no boot image written"
-    slots=$prepared_slots
-    progress "Preflight complete; selected slots: $slots"
+    plan=${OP6XT_ANDROID_PLAN:-}
+    slots=$(install_slot_policy "${OP6XT_WORK_ROOT:-/tmp}" "$entry_mode" "$active" "$selected" "$backup" "$plan") ||
+        fail "invalid installation slot policy or missing Android backup"
+    if [ "${OP6XT_WORK_ROOT:-/tmp}" = /data/adb ]; then
+        . "$(dirname "$0")/op6xt-android-guard.sh" || fail "missing Android OTA guard"
+        android_plan_matches "$plan" || fail "OTA or slot changed before preflight"
+    fi
+    if [ "$slots" = "$active" ]; then
+        progress "Installing on active slot: $slots"
+    else
+        progress "Installing after OTA on inactive slot: $slots"
+    fi
+    prepare_slot "$slots" || fail "slot preflight failed; no boot image written"
+    progress "Preflight complete; selected slot: $slots"
     # Optional persistent backups (GUI setting), before any write.
     if [ -n "$backup" ]; then
         case "$backup" in /data/*|/sdcard/*|/emmc/*|/usb*/*) ;; *) fail "unsupported backup path";; esac
@@ -523,16 +518,10 @@ install)
         op6xt_sha256 "$work/prepared$slot.img" > "$work/prepared$slot.sha256" || fail "cannot hash staged boot"
         printf '%s\n' "$original_hash" > "$work/original$slot.sha256"
     done
-    # Android mode uses exactly one planned slot, with a persistent backup.
-    # A new OTA could have started while preparing/compressing the image.
+    # Revalidate the exact Android OTA plan immediately before any write.
     if [ "${OP6XT_WORK_ROOT:-/tmp}" = /data/adb ]; then
-        case "$selected" in _a|_b) ;; *) fail "Android install must select one slot";; esac
-        [ -n "$backup" ] || fail "Android install requires a persistent boot backup"
-        . "$(dirname "$0")/op6xt-android-guard.sh" || fail "missing Android OTA guard"
-        plan=${OP6XT_ANDROID_PLAN:-}
-        [ "${plan##*:}" = "$selected" ] || fail "Android target does not match installation plan"
         android_plan_matches "$plan" || fail "OTA or slot changed; no boot image written"
-        [ "$(op6xt_sha256 "/dev/block/by-name/boot$selected")" = "$(cat "$work/original$selected.sha256")" ] ||
+        [ "$(op6xt_sha256 "/dev/block/by-name/boot$slots")" = "$(cat "$work/original$slots.sha256")" ] ||
             fail "Android target changed during final preflight"
     fi
     [ "$(getprop ro.boot.slot_suffix)" = "$active" ] || fail "active slot changed during preflight"

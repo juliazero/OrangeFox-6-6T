@@ -132,6 +132,7 @@ rm -rf "$callback_tmp"
 trap - EXIT
 echo 'Root-manager callback compatibility tests PASS'
 bash test_manual_slot_policy.sh
+bash test_root_live_output.sh
 bash test_lineage_repack.sh
 bash test_installer_progress.sh
 bash test_kernel_lzma.sh

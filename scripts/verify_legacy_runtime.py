@@ -39,7 +39,7 @@ def verify_inventory(d):
 
 def verify_shared_installer(images, archive, release):
     """Ensure every recovery and root-manager path ships identical core code."""
-    from package_unified import INSTALLER, root_installer_entries
+    from package_unified import INSTALLER, root_installer_entries, root_dispatch
     here = Path(__file__).parent
     core = (here / "unified-repack.sh").read_bytes()
     for kernel, image in images.items():
@@ -47,11 +47,17 @@ def verify_shared_installer(images, archive, release):
         mode, helper = d["system/bin/op6xt-repack.sh"]
         if not stat.S_ISREG(mode) or not mode & 0o111 or helper != core:
             raise ValueError(f"{kernel}: stale or non-executable shared repacker")
+        if "system/bin/op6xt-slot-select" in d:
+            raise ValueError(f"{kernel}: obsolete interactive selector")
+    if "op6xt-slot-select" in archive.namelist():
+        raise ValueError("Obsolete interactive selector in ZIP")
     expected = root_installer_entries(release)
     for name, data in expected.items():
         if archive.namelist().count(name) != 1 or archive.read(name) != data:
             raise ValueError(f"ZIP installer entry differs from source: {name}")
     wrapper = (here / "unified-install-slots.sh").read_text()
+    if archive.read(INSTALLER).decode().count(root_dispatch()) != 1:
+        raise ValueError("ZIP Android dispatcher differs from shared source")
     if archive.read(INSTALLER).decode().count(wrapper) != 1:
         raise ValueError("ZIP recovery wrapper differs from shared source")
     print("SHARED_INSTALLER_CONSISTENCY_PASS: ZIP, 4.9 IMG, 4.19 IMG, root callbacks")

@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
         subprocess.run([sys.executable,str(recipe/"prepare_shared_gutters.py"),str(target),"--restore"],check=True)
         for name,args in (
             ('prepare_unified.py',[]),
+            ('prepare_repack_progress.py',[]),
             ('prepare_cpu_rendering.py',[]),
             ('prepare_rom_identity.py',[]),
             ('prepare_legacy_runtime.py',[]),
@@ -86,4 +87,6 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
         for p in diff:
             print(''.join(difflib.unified_diff((target/p).read_text().splitlines(True),(root/p).read_text().splitlines(True),fromfile='replay/'+p,tofile='live/'+p))[:8000])
         raise SystemExit('Fresh source replay differs from compiled sources')
+    subprocess.run([sys.executable,str(recipe/'test_repack_progress.py'),str(target)],check=True)
+    subprocess.run([sys.executable,str(recipe/'test_ota_inactive_slot.py'),str(target)],check=True)
     print('SOURCE_REPLAY_PASS',len(files),'upstream files, repeat byte-identical')
