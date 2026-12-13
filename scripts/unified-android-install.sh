@@ -83,7 +83,7 @@ for name in Magisk.zip uninstall.zip APatch.zip APatch-uninstall.zip; do
     [ -s "$src" ] && [ ! -L "$dst" ] || fail "missing or invalid add-on: $name"
     tmp=$(mktemp "$media/Fox/FoxFiles/.orangefox-addon.XXXXXX") || fail "cannot stage add-on"
     if ! cp "$src" "$tmp" || ! cmp "$src" "$tmp" ||
-       ! chown 1023:1023 "$tmp" || ! chmod 0660 "$tmp" ||
+       ! chown 1023:1023 "$tmp" || ! chmod 0664 "$tmp" ||
        ! mv -f "$tmp" "$dst"; then
         rm -f "$tmp"
         fail "cannot install add-on: $name"

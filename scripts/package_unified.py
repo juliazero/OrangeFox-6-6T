@@ -132,12 +132,22 @@ def patch_installer(text, slot_code, release):
     if text.count(extraction) != 1:
         raise ValueError("Unexpected ZIP extraction command")
     text = text.replace(extraction, '   unzip -oq "$ZIPFILE" || abort "ZIP extraction failed."\n', 1)
+    # Normalize shared file modes after recovery-side extraction.
+    text = normalize_addon_permissions(text)
     # Copy the low-level repack log separately from the normal recovery log.
     log_copy = 'cp -a /tmp/recovery.log $internal_SD/Fox/logs/install.log'
     if text.count(log_copy) != 1:
         raise ValueError("Unexpected recovery log backup")
-    text = text.replace(log_copy, log_copy +
-                        '\n\t\t[ -z "$OP6XT_INSTALL_LOG" ] || cp "$OP6XT_INSTALL_LOG" "$internal_SD/Fox/logs/boot-install.log"', 1)
+    text = text.replace(log_copy, r'''cp -a /tmp/recovery.log "$internal_SD/Fox/logs/install.log"
+        if [ -n "$OP6XT_INSTALL_LOG" ]; then
+            cp "$OP6XT_INSTALL_LOG" "$internal_SD/Fox/logs/boot-install.log"
+        fi
+        for fox_log in install.log boot-install.log; do
+            fox_log_path="$internal_SD/Fox/logs/$fox_log"
+            [ -f "$fox_log_path" ] && [ ! -L "$fox_log_path" ] || continue
+            chown media_rw:media_rw "$fox_log_path" && chmod 0664 "$fox_log_path" ||
+                ui_print "! Could not set shared log permissions: $fox_log"
+        done''', 1)
     # The ROM updater already selects the next boot slot. Never instruct
     # users to switch it manually after installing OrangeFox.
     slot_hint = (
@@ -171,6 +181,19 @@ def patch_installer(text, slot_code, release):
         + '    op6xt_android_dispatch "$3"\n    exit $?\nfi\n'
     )
     return text.replace("#!/system/bin/sh\n", "#!/system/bin/sh\n"+dispatch+"\n"+entry, 1)
+
+def normalize_addon_permissions(text):
+    owner = 'chown -R "media_rw:media_rw" "$internal_SD/Fox"'
+    if text.count(owner) != 1:
+        raise ValueError("Unexpected upstream FoxFiles ownership setup")
+    return text.replace(owner, owner + r'''
+        # Do not change settings, backups or private installer staging files.
+        for fox_addon in Magisk.zip uninstall.zip APatch.zip APatch-uninstall.zip; do
+            fox_addon_path="$internal_SD/Fox/FoxFiles/$fox_addon"
+            [ -f "$fox_addon_path" ] && [ ! -L "$fox_addon_path" ] ||
+                abort "Missing or invalid root add-on: $fox_addon"
+            chmod 0664 "$fox_addon_path" || abort "Cannot set add-on permissions: $fox_addon"
+        done''', 1)
 
 def preserve_storage_mounts(text):
     # Snapshot before installer mount helpers can change the recovery session.
@@ -235,7 +258,11 @@ def package(source, kernels, output, root_assets=None, release=Release()):
                 z.writestr(name, data)
             # Keep root installers outside the boot ramdisk; copy signed APK bytes unchanged.
             for name, path in addons.items():
-                z.write(path, name, compress_type=zipfile.ZIP_STORED)
+                info = zipfile.ZipInfo.from_file(path, name)
+                info.create_system = 3
+                info.external_attr = (0o100664 << 16)
+                info.compress_type = zipfile.ZIP_STORED
+                z.writestr(info, path.read_bytes())
         for version, image in images.items():
             (output / release.image_name(version)).write_bytes(image)
     with zipfile.ZipFile(archive) as z:

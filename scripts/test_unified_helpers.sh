@@ -131,6 +131,7 @@ test -f "$callback_staged/payload"
 rm -rf "$callback_tmp"
 trap - EXIT
 echo 'Root-manager callback compatibility tests PASS'
+python3 test_shared_addon_permissions.py
 bash test_manual_slot_policy.sh
 bash test_root_live_output.sh
 bash test_lineage_repack.sh
