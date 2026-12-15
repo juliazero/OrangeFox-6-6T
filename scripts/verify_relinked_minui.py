@@ -4,6 +4,7 @@ import hashlib
 import lzma
 from pathlib import Path
 import struct
+import subprocess
 import sys
 
 def packed_minui(path):
@@ -16,7 +17,13 @@ def packed_minui(path):
     start=page+(kernel_size+page-1)//page*page
     compressed=raw[start:start+ramdisk_size]
     assert len(compressed)==ramdisk_size
-    data=gzip.decompress(compressed) if compressed[:2]==b"\x1f\x8b" else lzma.decompress(compressed)
+    if compressed[:2]==b"\x1f\x8b":
+        data=gzip.decompress(compressed)
+    elif compressed[:4] in (bytes.fromhex("02214c18"), bytes.fromhex("04224d18")):
+        data=subprocess.run(["lz4", "-d", "-c", "-"], input=compressed,
+                            stdout=subprocess.PIPE, check=True).stdout
+    else:
+        data=lzma.decompress(compressed)
     pos=0
     while pos+110<=len(data):
         assert data[pos:pos+6] in (b"070701",b"070702"),(path,pos)
