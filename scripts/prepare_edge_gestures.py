@@ -1,6 +1,7 @@
 """Improve edge swipe recognition without changing touchscreen firmware settings."""
 from pathlib import Path
 import sys
+import hashlib,json
 import xml.etree.ElementTree as ET
 
 def stage(root):
@@ -8,7 +9,18 @@ def stage(root):
     navbar=recovery/"gui/theme/portrait_hdpi/pages/templates/navbar.xml"
     header=recovery/"gui/objects.hpp"
     source=recovery/"gui/gesture.cpp"
+    marker=recovery/".op6xt-legacy-pie-stage.json"
+    state=json.loads(marker.read_text()) if marker.exists() else None
     originals={p:p.read_bytes() for p in (navbar,header,source)}
+    if state is not None:
+        originals[marker]=marker.read_bytes()
+    def sha(p):
+        return hashlib.sha256(p.read_text().encode()).hexdigest()
+    def rel(p):
+        return "bootable/recovery/"+p.relative_to(recovery).as_posix()
+    tracked=[p for p in (navbar,header,source) if state is not None and rel(p) in state]
+    for p in tracked:
+        assert sha(p)==state[rel(p)], f"Staged source changed: {rel(p)}"
     def replace(s,a,b,n=1):
         if b in s:
             return s
@@ -67,6 +79,10 @@ def stage(root):
             assert len(gestures)==2
             assert all(g.find("placement").get("x")==x and g.find("placement").get("w")=="96"
                        and g.find("settings").get("sense")=="120" for g in gestures)
+        if state is not None:
+            for p in tracked:
+                state[rel(p)]=sha(p)
+            marker.write_text(json.dumps(state,indent=2)+"\n")
         print("OP6XT_EDGE_GESTURE_PASS: mirrored 96px regions, 120px travel, horizontal direction guard")
     except BaseException:
         for p,data in originals.items():

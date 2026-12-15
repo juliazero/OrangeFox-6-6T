@@ -1,6 +1,7 @@
 """Prevent glyph pixels from wrapping across text bitmap rows."""
 from pathlib import Path
 import sys
+import hashlib,json
 p=Path(sys.argv[1])/"bootable/recovery/minuitwrp/truetype.cpp"
 s=p.read_text()
 a=s.index("int twrpTruetype::gr_ttf_copy_glyph_to_surface(")
@@ -39,7 +40,17 @@ new=r'''int twrpTruetype::gr_ttf_copy_glyph_to_surface(GGLSurface *dest, FT_Bitm
     return 0;
 }
 '''
+marker=Path(sys.argv[1])/"bootable/recovery/.op6xt-legacy-pie-stage.json"
+state=json.loads(marker.read_text()) if marker.exists() else None
+rel="bootable/recovery/minuitwrp/truetype.cpp"
+sha=lambda text: hashlib.sha256(text.encode()).hexdigest()
+if state is not None and rel in state:
+    assert sha(s)==state[rel], f"Staged source changed: {rel}"
 if s[a:b]!=new:
     assert "FIXME: if glyph->left is negative" in s[a:b]
-    p.write_text(s[:a]+new+s[b:])
+    updated=s[:a]+new+s[b:]
+    p.write_text(updated)
+    if state is not None and rel in state:
+        state[rel]=sha(updated)
+        marker.write_text(json.dumps(state,indent=2)+"\n")
 print("V127_GLYPH_CLIP_STAGE_PASS")
