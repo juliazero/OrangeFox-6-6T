@@ -42,7 +42,9 @@ export OF_SUPPORT_ALL_BLOCK_OTA_UPDATES=0
 export OF_FIX_OTA_UPDATE_MANUAL_FLASH_ERROR=1
 
 # -- add settings for R11 --
-export OF_ADVANCED_SECURITY=1
+# Keep upstream recovery ADB available before decryption, as on OPKONA.
+# The encrypted-data MTP guard and existing ADB authentication remain unchanged.
+export OF_ADVANCED_SECURITY=0
 export FOX_ENABLE_APP_MANAGER=0
 export OF_USE_TWRP_SAR_DETECT=1
 export OF_DISABLE_MIUI_OTA_BY_DEFAULT=1
