@@ -350,47 +350,14 @@ replace("gui/slidervalue.cpp",
 replace("gui/slidervalue.cpp",
         "return float((value - mMin) * 100) / abs(mMax - mMin);",
         "return mMax == mMin ? 0.0f : float((value - mMin) * 100) / abs(mMax - mMin);")
-# Console auto-follow must not mark the view dirty every frame. Only
-# follow new lines or explicitly opening the console. Render once via
-# PageManager, which draws the page and its overlays in the correct order.
-replace("gui/console.cpp",
-        """AddLines(&gConsole, &gConsoleColor, &mLastCount, &rConsole, &rConsoleColor);
-\tpthread_mutex_unlock(&console_lock);
-\tGUIScrollList::Render();""",
-        """const bool addedNewText = AddLines(&gConsole, &gConsoleColor, &mLastCount, &rConsole, &rConsoleColor);
-\tpthread_mutex_unlock(&console_lock);
-\tif (addedNewText && scrollToEnd && !rConsole.empty())
-\t\tSetVisibleListLocation(rConsole.size() - 1);
-\tGUIScrollList::Render();""")
+# Restore upstream console rendering for live decryption output.
+# Keep only the empty-list bounds guard.
 replace("gui/console.cpp",
         """// Any time we activate the console, we reset the position
-\t\tSetVisibleListLocation(rConsole.size() - 1);""",
+		SetVisibleListLocation(rConsole.size() - 1);""",
         """// Any time we activate the console, we reset the position
-\t\tif (!rConsole.empty())
-\t\t\tSetVisibleListLocation(rConsole.size() - 1);""")
-replace("gui/console.cpp",
-        """if (scrollToEnd) {
-\t\t// keep the last line in view
-\t\tSetVisibleListLocation(rConsole.size() - 1);
-\t}""",
-        """if (addedNewText && scrollToEnd && !rConsole.empty()) {
-\t\t// Follow new output, not every idle frame.
-\t\tSetVisibleListLocation(rConsole.size() - 1);
-\t}""")
-replace("gui/console.cpp",
-        """if (mUpdate) {
-\t\tmUpdate = 0;
-\t\tif (Render() == 0)
-\t\t\treturn 2;
-\t}""",
-        """if (mUpdate) {
-\t\tmUpdate = 0;
-\t\t// The main GUI loop renders the entire page on return value 2.
-\t\treturn 2;
-\t}""")
-# A hidden console must not parse, wrap, or invalidate the page.
-replace("gui/console.cpp", "int GUIConsole::Update(void)\n{",
-        "int GUIConsole::Update(void)\n{\n\tif (!isConditionTrue())\n\t\treturn 0;")
+		if (!rConsole.empty())
+			SetVisibleListLocation(rConsole.size() - 1);""")
 # A full-page redraw is already scheduled by return value 2. Avoid drawing
 # scroll lists and progress bars immediately before that redraw.
 for file in ("gui/fileselector.cpp", "gui/listbox.cpp"):
