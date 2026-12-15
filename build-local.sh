@@ -95,6 +95,9 @@ if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
   "$PYTHON3" "$tree/scripts/prepare_glyph_clipping.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_text_layout.py" "$root"
   "$PYTHON3" "$tree/scripts/prepare_shared_gutters.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_edge_gestures.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_touch_endpoints.py" "$root"
+  "$PYTHON3" "$tree/scripts/prepare_minui_relink.py" "$root"
   "$PYTHON3" "$tree/scripts/root_addons.py" "$root/.op6xt-assets"
   bash -c 'source "$1"; test "$FOX_VANILLA_BUILD:$OF_SUPPORT_ALL_BLOCK_OTA_UPDATES:$OF_SUPPORT_ALL_PAYLOAD_OTA_UPDATES:$OF_DONT_PATCH_ON_FRESH_INSTALLATION" = "0:1:1:1"' _ "$dest/vendorsetup.sh"
 fi
@@ -152,6 +155,9 @@ fi
 set -Eeo pipefail
 trap 'rc=$?; echo "ERROR: stage=${stage:-setup} line=$LINENO status=$rc" >&2; exit "$rc"' ERR
 stage=collect
+if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then
+  "$PYTHON3" "$tree/scripts/verify_relinked_minui.py" "$product_dir"
+fi
 output="$tree/build-output/$device/$kernel"
 mkdir -p "$output"
 if [[ "${ORANGEFOX_UNIFIED:-0}" == 1 ]]; then

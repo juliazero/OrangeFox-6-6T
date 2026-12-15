@@ -65,6 +65,9 @@ with tempfile.TemporaryDirectory(prefix='op6xt-source-replay-') as tmp:
             ('prepare_glyph_clipping.py',[]),
             ('prepare_text_layout.py',[]),
             ('prepare_shared_gutters.py',[]),
+            ('prepare_edge_gestures.py',[]),
+            ('prepare_touch_endpoints.py',[]),
+            ('prepare_minui_relink.py',[]),
         ):
             subprocess.run([sys.executable,str(recipe/name),str(target),*args],check=True)
     stage()
