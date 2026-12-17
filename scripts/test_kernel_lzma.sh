@@ -71,30 +71,30 @@ check_candidates lz4_legacy gzip "gzip lz4_legacy"
 check_candidates xz lzma "lzma1 lzma2 lzma xz"
 if compression_candidates unknown "$both"; then exit 1; fi; cases=$((cases+1))
 
-# No-first-stage layout recognition depends on evidence of native SAR or
-# an explicit OP6xT layout record, not a particular kernel or ROM hash.
+# Detect recovery-as-boot by contents, not OS version or old markers.
 printf 'os_version=12.0.0\ncmdline=androidboot.hardware=qcom\n' > header
 printf '%s\n' init init.recovery.qcom.rc res system/bin/init system/bin/recovery system/etc/recovery.fstab > original.list
 native_sar_layout; cases=$((cases+1))
 printf 'twres\n' >> original.list
-if native_sar_layout; then exit 1; fi; cases=$((cases+1))
-sed -i '$d' original.list
+native_sar_layout; cases=$((cases+1))
+printf 'os_version=17.0.0\n' > header
+native_sar_layout; cases=$((cases+1))
 printf 'cmdline=androidboot.super_partition=system\n' >> header
 if native_sar_layout; then exit 1; fi; cases=$((cases+1))
 printf 'os_version=17.0.0\n' > header
+printf '%s\n' init system/bin/recovery system/etc/twrp.flags twres > original.list
+native_sar_layout; cases=$((cases+1))
+printf 'op6xt-boot-layout\n' >> original.list
+native_sar_layout; cases=$((cases+1))
+printf '%s\n' init system/bin/recovery > original.list
+if native_sar_layout; then exit 1; fi; cases=$((cases+1))
+printf '%s\n' init system/etc/twrp.flags > original.list
+if native_sar_layout; then exit 1; fi; cases=$((cases+1))
+printf '%s\n' system/bin/recovery system/etc/twrp.flags > original.list
 if native_sar_layout; then exit 1; fi; cases=$((cases+1))
 printf 'os_version=8.1.0\n' > header
-printf '%s\n' init init.recovery.qcom.rc res sbin/recovery etc/recovery.fstab > original.list
+printf '%s\n' init sbin/recovery etc/recovery.fstab > original.list
 native_sar_layout; cases=$((cases+1))
-digest=$(printf '%064d' 1)
-{
- printf 'OP6xT-layout-v1:no-first-stage\ncompression=gzip\nkernel=%s\n' "$digest"
- for f in kernel_dtb second dtb extra recovery_dtbo; do printf '%s=absent\n' "$f"; done
- printf 'header=%s\n' "$digest"
-} > layout
-valid_no_first_stage_record layout; cases=$((cases+1))
-sed -i 's/^kernel=.*/kernel=bad/' layout
-if valid_no_first_stage_record layout; then exit 1; fi; cases=$((cases+1))
 # Working size is based on the actual boot header, not partition padding.
 cat > boot.log <<'EOF'
 HEADER_VER      [1]

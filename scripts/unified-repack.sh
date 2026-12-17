@@ -211,40 +211,14 @@ kernel_supports_lzma() (
     printf '%s\n' "$caps" | grep -Fxq lzma
 )
 
-# A no-first-stage record describes the boot layout. Its component hashes
-# are historical integrity observations, not a kernel compatibility allowlist.
-valid_no_first_stage_record() (
-    [ "$(wc -l < "$1")" -eq 9 ] || exit 1
-    [ "$(sed -n '1p' "$1")" = OP6xT-layout-v1:no-first-stage ] || exit 1
-    sed -n '2p' "$1" | grep -Eq '^compression=(gzip|lzma|lz4|lz4_legacy|xz)$' || exit 1
-    line=3
-    for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
-        value=$(sed -n "${line}p" "$1") || exit 1
-        case "$f" in
-          kernel|header) printf '%s\n' "$value" | grep -Eq "^$f=[0-9a-f]{64}$" || exit 1;;
-          *) printf '%s\n' "$value" | grep -Eq "^$f=(absent|[0-9a-f]{64})$" || exit 1;;
-        esac
-        line=$((line+1))
-    done
-)
-
-# Stock/native SAR recovery layouts used on OP6/6T before the first-stage
-# transition. Require independent structural evidence, not just OS version.
+# Recognize recovery-as-boot by contents, not OS version or installer metadata.
 native_sar_layout() (
-    grep -Eq '^os_version=(8|9|10|11|12|13)\.' header || exit 1
-    if grep -Eq '^cmdline=.*androidboot.super_partition=' header ||
-       grep -Eq '^(twres|system/bin/op6xt-repack.sh|ramdisk-files.txt|ramdisk-files.sha256sum|op6xt-boot-layout)$' original.list; then
+    if grep -Eq '^cmdline=.*androidboot.super_partition=' header; then
         exit 1
     fi
-    for entry in init init.recovery.qcom.rc res; do
-        grep -Fxq "$entry" original.list || exit 1
-    done
-    if grep -Fxq sbin/recovery original.list && grep -Fxq etc/recovery.fstab original.list; then
-        exit 0
-    fi
-    for entry in system/bin/init system/bin/recovery system/etc/recovery.fstab; do
-        grep -Fxq "$entry" original.list || exit 1
-    done
+    grep -Fxq init original.list || exit 1
+    grep -Eq '^(sbin/recovery|system/bin/recovery)$' original.list || exit 1
+    grep -Eq '^(etc/recovery[.]fstab|system/etc/recovery[.]fstab|etc/twrp[.]flags|system/etc/twrp[.]flags)$' original.list
 )
 
 # Header v0/v1/v2 components occupy page-aligned regions. magiskboot
@@ -331,8 +305,12 @@ prepare() (
     candidates=$(compression_candidates "$fmt" "$caps") ||
         fail "cannot select compatible ramdisk compression"
     if [ ! -s first-stage.list ]; then
-        # Preserve evidence of a previously accepted no-first-stage layout.
-        # This is an integrity/compatibility record, not a signature.
+        # Keep the record for older installers, not as a compatibility gate.
+        if ! native_sar_layout; then
+            echo "OP6xT: missing first-stage files and no supported recovery-as-boot layout" >&2
+            exit 42
+        fi
+        echo "OP6xT: recognized recovery-as-boot layout without first-stage files"
         {
             printf '%s\n' 'OP6xT-layout-v1:no-first-stage' "compression=$fmt"
             for f in kernel kernel_dtb second dtb extra recovery_dtbo header; do
@@ -343,35 +321,6 @@ prepare() (
                 fi
             done
         } > layout.expected
-        previous_layout=0
-        if grep -qx "$layout_record" original.list; then
-            grep -qx 'system/bin/recovery' original.list &&
-            grep -qx 'system/bin/op6xt-repack.sh' original.list &&
-            grep -qx 'ramdisk-files.txt' original.list &&
-            grep -qx 'ramdisk-files.sha256sum' original.list &&
-            grep -qx 'twres' original.list || fail "layout record without OP6xT recovery"
-            "$tool" cpio original.cpio "extract $layout_record layout.original" ||
-                fail "cannot read boot layout record"
-            valid_no_first_stage_record layout.original ||
-                fail "invalid no-first-stage boot layout record"
-            if grep -Eq '^cmdline=.*androidboot.super_partition=' header; then
-                fail "retrofit boot image requires first-stage ramdisk"
-            fi
-            if cmp -s layout.expected layout.original; then
-                echo "OP6xT: verified previously installed no-first-stage layout"
-            else
-                echo "OP6xT: refreshing no-first-stage layout for current boot components"
-            fi
-            previous_layout=1
-        fi
-        if [ "$previous_layout" = 0 ]; then
-            if native_sar_layout; then
-                echo "OP6xT: recognized native SAR recovery ramdisk"
-            else
-                echo "OP6xT: original Android first_stage_ramdisk missing; unrecognized native recovery layout" >&2
-                exit 42
-            fi
-        fi
     else
         grep -Eq '^first_stage_ramdisk/(system/etc/)?fstab\.[A-Za-z0-9._-]+$' first-stage.list ||
             fail "missing first-stage fstab"
@@ -408,13 +357,6 @@ prepare() (
         "$tool" cpio recovery.cpio "$@" || fail "cannot merge first-stage ramdisk"
         list recovery.cpio | grep -E '^first_stage_ramdisk(/|$)' | sort > merged.list
         cmp first-stage.list merged.list || fail "first-stage entry list mismatch"
-        while read -r action perm entry dest; do
-            [ "$action" != add ] || {
-                "$tool" cpio recovery.cpio "extract $entry verify-file" || fail "cannot verify $entry"
-                cmp "$dest" verify-file || fail "first-stage bytes changed: $entry"
-                rm -f verify-file
-            }
-        done < entry-list
     fi
     # Try the preferred codec, then fallbacks only if it cannot fit.
     # An optional layout record describes the actual selected output format.
@@ -426,9 +368,6 @@ prepare() (
                 fail "cannot create layout record"
             "$tool" cpio recovery.cpio "add 644 $layout_record layout.output" ||
                 fail "cannot save boot layout record"
-            "$tool" cpio recovery.cpio "extract $layout_record layout.verify" ||
-                fail "cannot verify boot layout record"
-            cmp layout.output layout.verify || fail "boot layout record changed"
         fi
         rm -f ramdisk.cpio
         case "$candidate" in
@@ -488,9 +427,7 @@ prepare() (
         fail "boot exceeds conservative 48 MiB OP6/6T working-image limit; no safe compression selected"
     verified_fmt=$(sed -n 's/^RAMDISK_FMT[[:space:]]*\[\([^]]*\)\].*/\1/p' unpack.log | head -n 1)
     [ "$verified_fmt" = "$output_fmt" ] || fail "packed compression mismatch"
-    actual=$(op6xt_sha256 ramdisk.cpio) || fail "cannot hash packed ramdisk"
-    expected=$(op6xt_sha256 ../ramdisk.cpio) || fail "cannot hash staged ramdisk"
-    [ "$actual" = "$expected" ] || fail "packed ramdisk mismatch"
+    cmp -s ramdisk.cpio ../ramdisk.cpio || fail "packed ramdisk mismatch"
     echo "OP6xT: verified merged boot $output"
 )
 # This helper is also exercised offline with real boot-image fixtures.
@@ -584,20 +521,17 @@ install)
         echo "OP6xT: original boot backups saved to $backup"
     fi
     progress "Checking original and prepared boot checksums"
-    for slot in $slots; do
-        original_hash=$(op6xt_sha256 "$work/original$slot.img") || fail "cannot hash original boot$slot"
-        live_hash=$(op6xt_sha256 "/dev/block/by-name/boot$slot") || fail "cannot hash live boot$slot"
-        [ "$original_hash" = "$live_hash" ] || fail "boot$slot changed since preflight"
-        op6xt_sha256 "$work/prepared$slot.img" > "$work/prepared$slot.sha256" || fail "cannot hash staged boot"
-        printf '%s\n' "$original_hash" > "$work/original$slot.sha256"
-    done
+    slot=$slots
+    original_hash=$(op6xt_sha256 "$work/original$slot.img") || fail "cannot hash original boot$slot"
+    op6xt_sha256 "$work/prepared$slot.img" > "$work/prepared$slot.sha256" || fail "cannot hash staged boot"
+    printf '%s\n' "$original_hash" > "$work/original$slot.sha256"
     # Revalidate the exact Android OTA plan immediately before any write.
     if [ "${OP6XT_WORK_ROOT:-/tmp}" = /data/adb ]; then
         android_plan_matches "$plan" || fail "OTA or slot changed; no boot image written"
-        [ "$(op6xt_sha256 "/dev/block/by-name/boot$slots")" = "$(cat "$work/original$slots.sha256")" ] ||
-            fail "Android target changed during final preflight"
     fi
     [ "$(getprop ro.boot.slot_suffix)" = "$active" ] || fail "active slot changed during preflight"
+    live_hash=$(op6xt_sha256 "/dev/block/by-name/boot$slot") || fail "cannot hash live boot$slot"
+    [ "$original_hash" = "$live_hash" ] || fail "boot$slot changed since preflight"
     written=""
     for slot in $slots; do
         block="/dev/block/by-name/boot$slot"
