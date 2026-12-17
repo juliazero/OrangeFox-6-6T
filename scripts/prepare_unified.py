@@ -300,6 +300,8 @@ style.write_bytes(dark.read_bytes())
 # Fixed left clock; remove all layout dependence on persisted clock position.
 from prepare_fixed_statusbar import apply as apply_fixed_statusbar
 apply_fixed_statusbar(theme)
+from prepare_recovery_ui_fixes import apply as apply_recovery_ui_fixes
+apply_recovery_ui_fixes(root)
 # The top-edge hit region includes the notch shoulders AND the status
 # row. Shorten the downward travel threshold for this gesture only.
 replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
