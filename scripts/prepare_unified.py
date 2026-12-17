@@ -166,11 +166,34 @@ replace("gui/pages.cpp", """tw_y_offset = TW_Y_OFFSET;
 \t\ttw_h_offset = TW_H_OFFSET;""", """tw_y_offset = 0;
         tw_w_offset = TW_W_OFFSET;
         tw_h_offset = 0;""")
+# Lineage device overlays report an 80px status bar on both OP6 and 6T.
+# Migrate only known previous geometries and keep the source ledger current.
+p = root / "data.cpp"
+s = p.read_text()
+import hashlib, json
+marker = root / ".op6xt-legacy-pie-stage.json"
+state = json.loads(marker.read_text()) if marker.exists() else {}
+rel = "bootable/recovery/data.cpp"
+before = s
+for old_status, old_y in (("172", "108 : 88"), ("96", "24 : 14")):
+    old_height = ('const char* op6xt_status = op6 ? "' + old_status +
+                  '" : "' + ("152" if old_status == "172" else "80") + '";')
+    if old_height in s:
+        s = s.replace(old_height, 'const char* op6xt_status = "80";', 1)
+        s = s.replace('int of_status_placement = op6 ? ' + old_y + ';',
+                      'int of_status_placement = 14;', 1)
+if s != before:
+    if rel in state:
+        assert state[rel] == hashlib.sha256(before.encode()).hexdigest(), rel
+        state[rel] = hashlib.sha256(s.encode()).hexdigest()
+    p.write_text(s)
+    if rel in state:
+        marker.write_text(json.dumps(state, indent=2) + "\n")
 replace("data.cpp", """int of_status_placement = (atoi(OF_STATUS_H) / 2) - 28;
   int of_center_y = atoi(OF_SCREEN_H) / 2;""", """const bool op6 = TWFunc::Fox_Property_Get("orangefox.op6xt.device") == "enchilada";
   const char* op6xt_screen = op6 ? "2280" : "2340";
-  const char* op6xt_status = op6 ? "172" : "152";
-  int of_status_placement = op6 ? 108 : 88;
+  const char* op6xt_status = "80";
+  int of_status_placement = 14;
   int of_center_y = atoi(op6xt_screen) / 2;""")
 replace("data.cpp", """mConst.SetValue(OF_SCREEN_H_S, OF_SCREEN_H);""", """mConst.SetValue(OF_SCREEN_H_S, op6xt_screen);""")
 replace("data.cpp", """mData.SetValue(OF_SCREEN_NAV_H_S, OF_SCREEN_H);""", """mData.SetValue(OF_SCREEN_NAV_H_S, op6xt_screen);""")
@@ -274,14 +297,9 @@ theme = root / "gui/theme/portrait_hdpi"
 style = theme / "themes/style.xml"
 dark = theme / "themes/styles/Dark.xml"
 style.write_bytes(dark.read_bytes())
-# All clock positions fit below the physical cutout. Preserve existing
-# user preferences and expose Center and Right regardless of notch type.
-replace("gui/theme/portrait_hdpi/pages/customization.xml",
-        '<listitem name="{@status_clock_center}">1<condition var1="cutout_clock" var2="0"/></listitem>',
-        '<listitem name="{@status_clock_center}">1</listitem>')
-replace("gui/theme/portrait_hdpi/pages/customization.xml",
-        '<listitem name="{@status_clock_right}">0<condition var1="cutout_clock" op="&lt;=" var2="1"/></listitem>',
-        '<listitem name="{@status_clock_right}">0</listitem>')
+# Fixed left clock; remove all layout dependence on persisted clock position.
+from prepare_fixed_statusbar import apply as apply_fixed_statusbar
+apply_fixed_statusbar(theme)
 # The top-edge hit region includes the notch shoulders AND the status
 # row. Shorten the downward travel threshold for this gesture only.
 replace("gui/theme/portrait_hdpi/pages/templates/navbar.xml",
